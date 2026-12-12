@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AOR Live</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="AOR Live">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.1"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.10/babel.min.js"></script>
+<style>
+/* VOICE: signalling control room, calm and exact
+   IDEA: a train-control mimic panel that judges the move you plan
+   PICTURE: the schematic network itself, route lit on the tracks
+   COLOUR/TYPE: charcoal ground, green/amber/red aspects only; IBM Plex Sans + Plex Mono for codes
+   LAYOUT: planner | mimic | verdict, stacking on narrow screens */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#0b0f14;color:#e2e8f0;font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif;overflow-x:clip}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+@keyframes flow{to{stroke-dashoffset:-28}}
+.route-ok{stroke-dasharray:10 4;animation:flow .9s linear infinite}
+@keyframes pulseR{0%,100%{opacity:1}50%{opacity:.3}}
+.route-bad{animation:pulseR 1s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.route-ok,.route-bad{animation:none}}
+select,input,textarea{font-size:16px}
+.map-svg{touch-action:none;cursor:grab}
+.map-svg:active{cursor:grabbing}
+.hit{cursor:pointer}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:#334155;border-radius:4px}
+</style>
+</head>
+<body>
+<div id="root"><div style="padding:40px;color:#94a3b8">Loading planner…</div></div>
+
+<script type="text/babel" data-presets="react">
+{
+const {useState,useMemo,useEffect,useRef,useCallback}=React;
+
+/* ---------- Icons (Lucide paths) ---------- */
+const P={
+  alert:["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3","M12 9v4","M12 17h.01"],
+  check:["c","m9 12 2 2 4-4"], x:["c","m15 9-6 6","m9 9 6 6"], info:["c","M12 16v-4","M12 8h.01"],
+  layers:["m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z","m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65","m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"],
+  plus:["M5 12h14","M12 5v14"], minus:["M5 12h14"],
+  trash:["M3 6h18","M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6","M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"],
+  train:["M8 3.1V7a4 4 0 0 0 8 0V3.1","m9 15-1-1","m15 15 1-1","M9 19c-2.8 0-5-2.2-5-5v-4a8 8 0 0 1 16 0v4c0 2.8-2.2 5-5 5Z","m8 19-2 3","m16 19 2 3"],
+  max:["M8 3H5a2 2 0 0 0-2 2v3","M21 8V5a2 2 0 0 0-2-2h-3","M3 16v3a2 2 0 0 0 2 2h3","M16 21h3a2 2 0 0 0 2-2v-3"],
+  copy:["M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2","r"],
+  upload:["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4","m17 8-5-5-5 5","M12 3v12"],
+  download:["M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4","m7 10 5 5 5-5","M12 15V3"],
+  list:["m3 17 2 2 4-4","m3 7 2 2 4-4","M13 6h8","M13 12h8","M13 18h8"],
+  zap:["M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"],
+  reset:["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8","M3 3v5h5"],
+  shield:["M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z","m9 12 2 2 4-4"],
+  chev:["m6 9 6 6 6-6"], pin:["M20 10c0 4.99-5.54 10.19-7.4 11.8a1 1 0 0 1-1.2 0C9.54 20.19 4 14.99 4 10a8 8 0 0 1 16 0","c3"],
+  signal:["M12 22V12","M9 22h6","r2","c4","c5"],
+};
+function Icon({n,size=16,className=''}){
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+    {P[n].map((d,i)=>d==='c'?<circle key={i} cx="12" cy="12" r="10"/>:d==='c3'?<circle key={i} cx="12" cy="10" r="3"/>:d==='r'?<rect key={i} x="8" y="8" width="14" height="14" rx="2"/>:d==='r2'?<rect key={i} x="8" y="2" width="8" height="10" rx="4"/>:d==='c4'?<circle key={i} cx="12" cy="5" r="1"/>:d==='c5'?<circle key={i} cx="12" cy="9" r="1"/>:<path key={i} d={d}/>)}
+  </svg>;
+}
+
+/* ---------- Preloaded network ---------- */
+const BASE={
+  nodes:[
+    {id:'HEN',name:'Henderson',type:'siding',x:80,y:150,corridor:'Western',lab:'above'},
+    {id:'MSD',name:'Morningside',type:'siding',x:240,y:150,corridor:'Western',lab:'above'},
+    {id:'AKL',name:'Auckland',type:'siding',x:420,y:60,corridor:'Central',lab:'right'},
+    {id:'NMKT',name:'NMKT (Newmarket)',type:'station',x:420,y:260,corridor:'Central',lab:'below'},
+    {id:'GLN',name:'Greenlane',type:'station',x:560,y:260,corridor:'Southern',lab:'above'},
+    {id:'ELL',name:'Ellerslie',type:'station',x:780,y:260,corridor:'Southern',lab:'above'},
+    {id:'WSF',name:'WSF (Westfield)',type:'junction',x:880,y:260,corridor:'Southern',lab:'below'},
+    {id:'WIR',name:'Wiri',type:'siding',x:880,y:410,corridor:'Southern',lab:'right'},
+    {id:'PUK',name:'Papakura',type:'loop',x:880,y:540,corridor:'Southern',lab:'left'},
+  ],
+  edges:[['HEN','MSD'],['MSD','NMKT'],['AKL','NMKT'],['NMKT','GLN'],['GLN','ELL'],['ELL','WSF'],['WSF','WIR'],['WIR','PUK']].map(([a,b])=>({id:a+'-'+b,a,b})),
+  underpasses:[
+    {id:'UP-WAL',name:'Walpole St Underpass',a:'GLN',b:'ELL',t:0.3},
+    {id:'UP-MIT',name:'Mitchelson St Underpass',a:'GLN',b:'ELL',t:0.7},
+  ],
+  signals:[{id:'SIG-1504',code:'1504',node:'WSF',all:['D1','U1','D2','U2','L','S','F'],ok:['D1','U1','D2','U2']}],
+  restrictions:[
+    {id:'R-NMKT-P4',node:'NMKT',platform:'Platform 4 (Down Main)',noUnattended:true,etcs:true},
+    {id:'R-PUK-P1',node:'PUK',platform:'Platform 1 (Up Main)',noUnattended:true,etcs:true},
+  ],
+};
+const KEYS=['nodes','edges','underpasses','signals','restrictions'];
+const EMPTY={nodes:[],edges:[],underpasses:[],signals:[],restrictions:[]};
+const TYPE_LABEL={station:'Station',loop:'Loop',siding:'Siding',junction:'Junction'};
+
+const PRESETS=[
+  {name:'Preset 1: Stable at NMKT P4 (Violation)',plan:{action:'stable',origin:'NMKT',dest:'',oPlat:'Platform 4 (Down Main)',dPlat:'',signal:'SIG-1504',ind:{},etcs:true,attended:false}},
+  {name:'Preset 2: Run Greenlane to Wiri via WSF 1504 (D1)',plan:{action:'run',origin:'GLN',dest:'WIR',oPlat:'',dPlat:'',signal:'SIG-1504',ind:{'SIG-1504':'D1'},etcs:true,attended:true}},
+  {name:'Preset 3: WSF 1504 Non-Acceptable Route (L)',plan:{action:'signal',origin:'WSF',dest:'',oPlat:'',dPlat:'',signal:'SIG-1504',ind:{'SIG-1504':'L'},etcs:true,attended:true}},
+  {name:'Preset 4: Ellerslie to Papakura P1, ETCS unserviceable',plan:{action:'run',origin:'ELL',dest:'PUK',oPlat:'',dPlat:'Platform 1 (Up Main)',signal:'SIG-1504',ind:{'SIG-1504':'U1'},etcs:false,attended:true}},
+];
+const ACTIONS=[['run','Run Movement (A to B)'],['stable','Stable / Leave Unattended'],['shunt','Shunt to Loop/Siding'],['signal','Signal Route Check']];
+
+const LS_NET='aor-net-custom-v1', LS_PLAN='aor-plan-v1';
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+
+function mergeNet(custom){
+  const o={};KEYS.forEach(k=>{o[k]=[...BASE[k].map(x=>({...x,base:true})),...(custom[k]||[])]});return o;
+}
+function findPath(net,a,b){
+  const adj={};net.nodes.forEach(n=>adj[n.id]=[]);
+  net.edges.forEach(e=>{if(adj[e.a]&&adj[e.b]){adj[e.a].push(e.b);adj[e.b].push(e.a)}});
+  const prev={[a]:null},q=[a];
+  while(q.length){const c=q.shift();if(c===b)break;(adj[c]||[]).forEach(n=>{if(!(n in prev)){prev[n]=c;q.push(n)}})}
+  if(!(b in prev))return null;const path=[];let c=b;while(c!==null){path.unshift(c);c=prev[c]}return path;
+}
+const platformsFor=(net,id)=>net.restrictions.filter(r=>r.node===id).map(r=>r.platform);
+const isStabling=t=>t==='loop'||t==='siding';
+
+/* ---------- Rules engine ---------- */
+function evaluate(plan,net){
+  const byId=Object.fromEntries(net.nodes.map(n=>[n.id,n]));
+  const nm=id=>byId[id]?.name||id;
+  const rules=[],steps=[];
+  const rule=(sev,title,text)=>rules.push({sev,title,text});
+  const step=(id,text,sev='info')=>{if(!steps.some(s=>s.id===id))steps.push({id,text,sev})};
+  const {action,origin,dest}=plan;
+  const sigSel=net.signals.find(s=>s.id===plan.signal);
+  let route=[];
+  const incomplete=action==='signal'?!sigSel:action==='stable'?!byId[origin]:!(byId[origin]&&byId[dest]);
+  if(incomplete)return{status:'INCOMPLETE',rules,steps,route,legs:[]};
+
+  if(action==='stable')route=[origin];
+  else if(action==='signal')route=[sigSel.node];
+  else if(origin===dest){route=[origin];rule('amber','Origin and destination are the same',`Both are set to ${nm(origin)}. Check the planned movement.`)}
+  else{route=findPath(net,origin,dest)||[];if(!route.length)rule('red','No route between locations',`No connected track was found from ${nm(origin)} to ${nm(dest)} in the network data.`)}
+  const legs=[];for(let i=0;i<route.length-1;i++)legs.push([route[i],route[i+1]]);
+
+  if(action==='run'&&route.length>1){
+    rule('info','Route',route.map(nm).join(' → '));
+    step('auth',`Confirm movement authority ${nm(origin)} → ${nm(dest)} with Train Control`);
+  }
+  if(action==='shunt'){
+    const d=byId[dest];
+    if(isStabling(d.type)){rule('green','Valid shunt destination',`${d.name} is a ${d.type.toLowerCase()} and can receive a shunt.`);step('shunt',`Confirm ${d.name} ${TYPE_LABEL[d.type].toLowerCase()} is clear and the road is set`)}
+    else{rule('red','Invalid shunt destination',`${d.name} is a ${TYPE_LABEL[d.type].toLowerCase()}, not a loop or siding. Shunt moves must end in a loop or siding.`);step('shunt-fix','Choose a loop or siding as the shunt destination','red')}
+  }
+  if(action==='stable'){
+    const o=byId[origin];
+    if(isStabling(o.type))rule('green','Stabling location type',`${o.name} is a ${o.type} — a recognised stabling location.`);
+    else rule('amber','Stabling away from a loop or siding',`${o.name} is a ${TYPE_LABEL[o.type].toLowerCase()}. Confirm stabling is authorised at the chosen platform.`);
+    step('secure','Secure the vehicle in line with stabling procedure before leaving it');
+  }
+
+  const ends=action==='stable'?[[origin,plan.oPlat]]:action==='signal'?[]:[[origin,plan.oPlat],[dest,plan.dPlat]];
+  let etcsNeeded=false;
+  net.restrictions.forEach(r=>{
+    const at=ends.some(([n,p])=>n===r.node&&p===r.platform);
+    const via=route.includes(r.node);
+    const label=`${nm(r.node)} ${r.platform}`;
+    if(at){
+      if(r.noUnattended&&action==='stable'){rule('red','HARD BLOCK — unattended vehicle prohibited',`Rail vehicles may not be left unattended at ${label}.`);step('alt-'+r.id,`Do not stable at ${label} — choose a loop or siding instead`,'red')}
+      else if(r.noUnattended&&!plan.attended){rule('red','Vehicle must remain attended',`Rail vehicles may not be left unattended at ${label}, and the vehicle is marked unattended.`);step('att-'+r.id,`Keep the vehicle attended at all times at ${label}`,'red')}
+      if(r.etcs){
+        etcsNeeded=true;
+        if(!plan.etcs){rule('red','CRITICAL VIOLATION — ETCS must be serviceable',`ETCS must be serviceable for any operation at ${label}. ETCS is marked unserviceable.`);step('etcs-tc-'+r.id,`Report the ETCS fault to Train Control — do not proceed to ${label}`,'red')}
+        else rule('green','ETCS requirement met',`ETCS must be serviceable at ${label} — marked serviceable.`);
+      }
+    }else if(via&&r.etcs&&!plan.etcs){
+      rule('amber','Restricted platform on route',`Route passes ${nm(r.node)}. If routed via ${r.platform}, ETCS must be serviceable.`);
+      step('plat-'+r.id,`Confirm with Train Control the move will not use ${label}`,'amber');
+    }
+  });
+  if(etcsNeeded)step('etcs','Verify ETCS is serviceable before the move',plan.etcs?'info':'red');
+
+  const ups=[];
+  legs.forEach(([a,b])=>{
+    net.underpasses.filter(u=>(u.a===a&&u.b===b)||(u.a===b&&u.b===a))
+      .sort((p,q)=>p.a===a?p.t-q.t:q.t-p.t).forEach(u=>ups.push(u));
+  });
+  if(ups.length){
+    rule('info','Corridor checkpoints',ups.map(u=>u.name).join(', ')+` (${nm(ups[0].a)}–${nm(ups[0].b)} corridor).`);
+    ups.forEach(u=>step('up-'+u.id,`Note ${u.name} (${nm(u.a)}–${nm(u.b)})`));
+  }
+
+  const sigs=action==='signal'?[sigSel]:net.signals.filter(s=>route.includes(s.node));
+  sigs.forEach(s=>{
+    const ind=plan.ind[s.id];const at=`Signal ${s.code} ${nm(s.node)}`;
+    if(!ind){rule('amber',`${at}: indication not confirmed`,`Select the route indication shown. Acceptable: ${s.ok.join(', ')}.`);step('sig-'+s.id,`Confirm ${at} shows an acceptable indication (${s.ok.join(' / ')})`,'amber')}
+    else if(s.ok.includes(ind)){rule('green',`${at}: ${ind} — ACCEPTABLE`,`${ind} is an acceptable route indication. Movement may proceed.`);step('sig-'+s.id,`Confirm ${at} is showing ${ind} before passing`)}
+    else{rule('red',`${at}: ${ind} — DO NOT ACCEPT`,`${ind} is a non-acceptable route indication. Clearance is blocked.`);step('sig-rej-'+s.id,`Do not accept route ${ind} at ${at}`,'red');step('sig-tc-'+s.id,'Contact Train Control to reject / confirm the route before proceeding','red')}
+  });
+
+  const status=rules.some(r=>r.sev==='red')?'PROHIBITED':rules.some(r=>r.sev==='amber')?'CAUTION':'CLEARED';
+  return{status,rules,steps,route,legs};
+}
+
+/* ---------- UI helpers ---------- */
+const SEV={
+  red:{t:'text-red-300',b:'border-red-500/50',bg:'bg-red-500/10',i:'x',dot:'bg-red-500'},
+  amber:{t:'text-amber-300',b:'border-amber-400/50',bg:'bg-amber-400/10',i:'alert',dot:'bg-amber-400'},
+  green:{t:'text-emerald-300',b:'border-emerald-400/50',bg:'bg-emerald-400/10',i:'check',dot:'bg-emerald-400'},
+  info:{t:'text-sky-300',b:'border-sky-400/30',bg:'bg-sky-400/5',i:'info',dot:'bg-sky-400'},
+};
+const STATUS={
+  CLEARED:{cls:'bg-emerald-500 text-emerald-950',i:'check',sub:'All triggered rules satisfied'},
+  CAUTION:{cls:'bg-amber-400 text-amber-950',i:'alert',sub:'Conditions must be confirmed first'},
+  PROHIBITED:{cls:'bg-red-600 text-white',i:'x',sub:'Do not proceed'},
+  INCOMPLETE:{cls:'bg-slate-700 text-slate-200',i:'info',sub:'Choose locations to validate'},
+};
+const inp='w-full bg-slate-950 border border-slate-700 rounded-md px-3 py-2 text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500';
+const btn='inline-flex items-center justify-center gap-2 rounded-md px-3 min-h-[40px] text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition-colors';
+const Label=({children})=><div className="text-xs font-medium text-slate-400 mb-1">{children}</div>;
+function Toggle({label,value,onChange,id}){
+  return <div className="flex items-center justify-between gap-3 py-1">
+    <span className="text-sm text-slate-300" id={id+'-l'}>{label}</span>
+    <div className="inline-flex rounded-md border border-slate-700 overflow-hidden" role="group" aria-labelledby={id+'-l'}>
+      {[[true,'Yes'],[false,'No']].map(([v,t])=><button key={t} onClick={()=>onChange(v)} aria-pressed={value===v}
+        className={`px-4 min-h-[40px] text-sm font-semibold ${value===v?(v?'bg-emerald-500 text-emerald-950':'bg-red-600 text-white'):'bg-slate-900 text-slate-400 hover:bg-slate-800'}`}>{t}</button>)}
+    </div>
+  </div>;
+}
+function Panel({title,icon,children,className='',right}){
+  return <section className={`border-b border-slate-800 ${className}`}>
+    <div className="flex items-center justify-between px-4 pt-4 pb-2">
+      <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-200"><Icon n={icon} className="text-slate-400"/>{title}</h2>{right}
+    </div>
+    <div className="px-4 pb-4">{children}</div>
+  </section>;
+}
+function IndChips({sig,value,onPick,big}){
+  return <div className={`grid ${big?'grid-cols-4 sm:grid-cols-7 gap-2':'grid-cols-7 gap-1'}`}>
+    {sig.all.map(ind=>{const ok=sig.ok.includes(ind),on=value===ind;
+      return <button key={ind} onClick={()=>onPick(on?undefined:ind)} aria-pressed={on} title={ok?'Acceptable':'Non-acceptable'}
+        className={`mono rounded-md border font-semibold ${big?'min-h-[64px] text-xl':'min-h-[40px] text-sm'} ${on?(ok?'bg-emerald-500 border-emerald-400 text-emerald-950':'bg-red-600 border-red-500 text-white'):(ok?'border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10':'border-red-500/40 text-red-300 hover:bg-red-500/10')}`}>{ind}</button>})}
+  </div>;
+}
+
+/* ---------- Map ---------- */
+const VB0={x:-10,y:0,w:1020,h:600};
+function NetworkMap({net,ev,sel,setSel,plan,layers,setLayers}){
+  const svgRef=useRef(null);const [vb,setVb]=useState(VB0);const drag=useRef(null);const moved=useRef(false);
+  const byId=useMemo(()=>Object.fromEntries(net.nodes.map(n=>[n.id,n])),[net]);
+  useEffect(()=>{
+    const s=svgRef.current;if(!s)return;
+    const onWheel=e=>{e.preventDefault();const r=s.getBoundingClientRect();
+      setVb(v=>{const k=e.deltaY>0?1.12:1/1.12;const nw=Math.min(2400,Math.max(200,v.w*k));const f=nw/v.w;
+        const px=v.x+(e.clientX-r.left)/r.width*v.w,py=v.y+(e.clientY-r.top)/r.height*v.h;
+        return{x:px-(px-v.x)*f,y:py-(py-v.y)*f,w:nw,h:v.h*f}})};
+    s.addEventListener('wheel',onWheel,{passive:false});return()=>s.removeEventListener('wheel',onWheel);
+  },[]);
+  const down=e=>{if(e.button!==undefined&&e.button!==0)return;const r=svgRef.current.getBoundingClientRect();
+    drag.current={x:e.clientX,y:e.clientY,vb,sx:Math.max(vb.w/r.width,vb.h/r.height)};moved.current=false;
+    const mv=ev2=>{const d=drag.current;if(!d)return;const dx=ev2.clientX-d.x,dy=ev2.clientY-d.y;if(Math.abs(dx)+Math.abs(dy)>4)moved.current=true;
+      setVb({...d.vb,x:d.vb.x-dx*d.sx,y:d.vb.y-dy*d.sx})};
+    const up=()=>{drag.current=null;window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up)};
+    window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);};
+  const pick=(kind,id)=>e=>{e.stopPropagation();if(moved.current)return;setSel({kind,id})};
+  const zoom=k=>setVb(v=>{const nw=v.w*k,nh=v.h*k;return{x:v.x+(v.w-nw)/2,y:v.y+(v.h-nh)/2,w:nw,h:nh}});
+  const bad=ev.status==='PROHIBITED';
+  const onLeg=(e)=>ev.legs.some(([a,b])=>(a===e.a&&b===e.b)||(a===e.b&&b===e.a));
+  const routeCol=bad?'#ef4444':ev.status==='CAUTION'?'#fbbf24':'#34d399';
+  const isSel=(k,id)=>sel&&sel.kind===k&&sel.id===id;
+  const sigColor=s=>{const i=plan.ind[s.id];return !i?'#fbbf24':s.ok.includes(i)?'#34d399':'#ef4444'};
+  const labelPos=n=>({above:[0,-24,'middle'],below:[0,34,'middle'],right:[26,5,'start'],left:[-26,5,'end']}[n.lab||'above']);
+  const L=[['loops','Loops'],['sidings','Sidings'],['restricted','Restricted platforms'],['underpasses','Underpasses'],['signals','Signals'],['labels','Labels']];
+
+  return <div className="relative w-full h-full min-h-[420px] bg-[#0d1218]">
+    <svg ref={svgRef} className="map-svg absolute inset-0 w-full h-full" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet" onPointerDown={down} onClick={()=>{if(!moved.current)setSel(null)}} role="img" aria-label="Schematic rail network map">
+      <defs><pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#1e293b" strokeWidth="0.6"/></pattern></defs>
+      <rect x="-2000" y="-2000" width="5000" height="5000" fill="url(#grid)"/>
+      {layers.labels&&<g fill="#475569" fontSize="13" fontStyle="italic">
+        <text x="160" y="196" textAnchor="middle">Western corridor</text>
+        <text x="434" y="166">Central corridor</text>
+        <text x="670" y="330" textAnchor="middle">Southern corridor</text>
+      </g>}
+      {net.edges.map(e=>{const a=byId[e.a],b=byId[e.b];if(!a||!b)return null;const r=onLeg(e);
+        return <g key={e.id}>
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#1e293b" strokeWidth="12" strokeLinecap="round"/>
+          <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#64748b" strokeWidth="3" strokeLinecap="round"/>
+          {r&&<line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={routeCol} strokeWidth="6" strokeLinecap="round" className={bad?'route-bad':'route-ok'}/>}
+        </g>})}
+      {layers.underpasses&&net.underpasses.map((u,i)=>{const a=byId[u.a],b=byId[u.b];if(!a||!b)return null;
+        const x=a.x+(b.x-a.x)*u.t,y=a.y+(b.y-a.y)*u.t;const s=isSel('up',u.id);
+        return <g key={u.id} className="hit" onClick={pick('up',u.id)} transform={`translate(${x},${y})`}>
+          <rect x="-14" y="-14" width="28" height="28" fill="transparent"/>
+          <path d="M-11 9 V3 A11 11 0 0 1 11 3 V9" fill="none" stroke={s?'#f8fafc':'#38bdf8'} strokeWidth="3"/>
+          <path d="M-14 9H14" stroke={s?'#f8fafc':'#38bdf8'} strokeWidth="2"/>
+          {layers.labels&&<text y="30" textAnchor="middle" fontSize="12" fill="#7dd3fc">{u.name.replace(' Underpass','')}</text>}
+        </g>})}
+      {net.nodes.map(n=>{const s=isSel('node',n.id),on=ev.route.includes(n.id);const [lx,ly,anc]=labelPos(n);
+        const ring=s?<circle r="24" fill="none" stroke="#f8fafc" strokeWidth="2" strokeDasharray="4 3"/>:null;
+        const t=(n.type==='loop'&&!layers.loops)||(n.type==='siding'&&!layers.sidings)?'station':n.type;
+        return <g key={n.id} transform={`translate(${n.x},${n.y})`} className="hit" onClick={pick('node',n.id)}>
+          <circle r="22" fill="transparent"/>{ring}
+          {t==='station'&&<circle r="10" fill="#0d1218" stroke={on?routeCol:'#e2e8f0'} strokeWidth="3.5"/>}
+          {t==='junction'&&<rect x="-9" y="-9" width="18" height="18" transform="rotate(45)" fill="#0d1218" stroke={on?routeCol:'#e2e8f0'} strokeWidth="3.5"/>}
+          {t==='loop'&&<g><rect x="-22" y="-11" width="44" height="22" rx="11" fill="#0d1218" stroke="#38bdf8" strokeWidth="3"/><circle r="4" fill={on?routeCol:'#38bdf8'}/></g>}
+          {t==='siding'&&<g><rect x="-14" y="-14" width="28" height="28" rx="4" fill="#0d1218" stroke="#a78bfa" strokeWidth="3"/><path d="M-7 -6V6M-7 0H7M7 -6V6" stroke={on?routeCol:'#a78bfa'} strokeWidth="2.5" fill="none"/></g>}
+          {layers.labels&&<text x={lx} y={ly} textAnchor={anc} fontSize="15" fontWeight="600" fill={on?'#f8fafc':'#cbd5e1'} style={{paintOrder:'stroke',stroke:'#0d1218',strokeWidth:4}}>{n.name}</text>}
+        </g>})}
+      {layers.restricted&&net.restrictions.map((r,i)=>{const n=byId[r.node];if(!n)return null;const k=net.restrictions.filter(q=>q.node===r.node).indexOf(r);
+        const m=r.platform.match(/(\d+)/);const tag='P'+(m?m[1]:'!');const s=isSel('res',r.id);
+        return <g key={r.id} transform={`translate(${n.x+20+k*32},${n.y-30})`} className="hit" onClick={pick('res',r.id)}>
+          <rect x="0" y="-10" width="30" height="20" rx="4" fill="#dc2626" stroke={s?'#f8fafc':'#fecaca'} strokeWidth={s?2:1}/>
+          <text x="15" y="5" textAnchor="middle" fontSize="12" fontWeight="700" fill="#fff">{tag}</text>
+        </g>})}
+      {layers.signals&&net.signals.map((sg,i)=>{const n=byId[sg.node];if(!n)return null;const s=isSel('sig',sg.id);const c=sigColor(sg);
+        return <g key={sg.id} transform={`translate(${n.x-32-i*30},${n.y-14})`} className="hit" onClick={pick('sig',sg.id)}>
+          <rect x="-16" y="-62" width="32" height="64" fill="transparent"/>
+          <path d="M0 0V-34M-7 0H7" stroke="#94a3b8" strokeWidth="2.5"/>
+          <rect x="-10" y="-58" width="20" height="26" rx="10" fill="#020617" stroke={s?'#f8fafc':'#475569'} strokeWidth="2"/>
+          <circle cy="-45" r="6" fill={c}><animate attributeName="opacity" values="1;.55;1" dur="2s" repeatCount="indefinite"/></circle>
+          {layers.labels&&<text x="-16" y="-41" textAnchor="end" fontSize="13" fontWeight="600" className="mono" fill="#e2e8f0" style={{paintOrder:'stroke',stroke:'#0d1218',strokeWidth:4}}>{sg.code}{plan.ind[sg.id]?' · '+plan.ind[sg.id]:''}</text>}
+        </g>})}
+    </svg>
+    <div className="absolute top-3 right-3 flex flex-col gap-1">
+      {[['plus',()=>zoom(1/1.25),'Zoom in'],['minus',()=>zoom(1.25),'Zoom out'],['max',()=>setVb(VB0),'Reset view']].map(([i,f,t])=>
+        <button key={i} onClick={f} aria-label={t} title={t} className="w-10 h-10 grid place-items-center rounded-md bg-slate-900/90 border border-slate-700 text-slate-200 hover:bg-slate-800"><Icon n={i}/></button>)}
+    </div>
+    <details className="absolute bottom-3 left-3 max-w-[260px] rounded-lg bg-slate-950/95 border border-slate-700 text-sm" open>
+      <summary className="cursor-pointer list-none px-3 py-2 flex items-center gap-2 font-semibold text-slate-200"><Icon n="layers"/>Layers & legend</summary>
+      <div className="px-3 pb-3 grid gap-1">
+        {L.map(([k,t])=><label key={k} className="flex items-center gap-2 min-h-[30px] text-slate-300">
+          <input type="checkbox" checked={layers[k]} onChange={e=>setLayers({...layers,[k]:e.target.checked})} className="w-4 h-4 accent-sky-500"/>
+          <span className="w-6 flex justify-center">{
+            k==='loops'?<span className="w-6 h-3 rounded-full border-2 border-sky-400"/>:
+            k==='sidings'?<span className="w-4 h-4 rounded-sm border-2 border-violet-400"/>:
+            k==='restricted'?<span className="px-1 rounded bg-red-600 text-[10px] font-bold text-white">P4</span>:
+            k==='underpasses'?<span className="w-4 h-2.5 border-2 border-b-0 border-sky-400 rounded-t-full"/>:
+            k==='signals'?<span className="w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-slate-600"/>:<span className="text-xs text-slate-500">Aa</span>}</span>{t}</label>)}
+        <div className="text-xs text-slate-500 pt-1 border-t border-slate-800 mt-1">Scroll to zoom · drag to pan · tap any asset to inspect</div>
+      </div>
+    </details>
+  </div>;
+}
+
+/* ---------- Planner ---------- */
+function Planner({net,plan,setPlan,ev}){
+  const up=p=>setPlan({...plan,...p});
+  const nodeOpts=net.nodes.map(n=><option key={n.id} value={n.id}>{n.name} — {TYPE_LABEL[n.type]}</option>);
+  const oPl=platformsFor(net,plan.origin),dPl=platformsFor(net,plan.dest);
+  const routeSigs=plan.action==='signal'?net.signals.filter(s=>s.id===plan.signal):net.signals.filter(s=>ev.route.includes(s.node));
+  const PlatSel=({list,val,k})=>list.length?<div className="mt-2"><Label>Specific platform / track</Label>
+    <select className={inp} value={val} onChange={e=>up({[k]:e.target.value})}><option value="">Other platform / track</option>{list.map(p=><option key={p} value={p}>{p}</option>)}</select></div>:null;
+  return <div className="grid gap-4">
+    <div><Label>Action type</Label>
+      <div className="grid grid-cols-2 gap-1.5">{ACTIONS.map(([k,t])=><button key={k} onClick={()=>up({action:k})} aria-pressed={plan.action===k}
+        className={`${btn} text-left leading-tight py-2 ${plan.action===k?'bg-sky-500 text-sky-950':'bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800'}`}>{t}</button>)}</div>
+    </div>
+    {plan.action==='signal'?
+      <div><Label>Signal</Label><select className={inp} value={plan.signal} onChange={e=>up({signal:e.target.value})}>{net.signals.map(s=><option key={s.id} value={s.id}>Signal {s.code} — {net.nodes.find(n=>n.id===s.node)?.name}</option>)}</select></div>:
+    <>
+      <div><Label>{plan.action==='stable'?'Stabling location':'Origin'}</Label>
+        <select className={inp} value={plan.origin} onChange={e=>up({origin:e.target.value,oPlat:''})}><option value="">Select…</option>{nodeOpts}</select>
+        <PlatSel list={oPl} val={plan.oPlat} k="oPlat"/></div>
+      {plan.action!=='stable'&&<div><Label>Destination{plan.action==='shunt'?' (loop or siding)':''}</Label>
+        <select className={inp} value={plan.dest} onChange={e=>up({dest:e.target.value,dPlat:''})}><option value="">Select…</option>{plan.action==='shunt'?net.nodes.map(n=><option key={n.id} value={n.id}>{isStabling(n.type)?'':'⚠ '}{n.name} — {TYPE_LABEL[n.type]}</option>):nodeOpts}</select>
+        <PlatSel list={dPl} val={plan.dPlat} k="dPlat"/></div>}
+    </>}
+    {routeSigs.map(s=><div key={s.id}><Label>Signal {s.code} {net.nodes.find(n=>n.id===s.node)?.name} indication</Label>
+      <IndChips sig={s} value={plan.ind[s.id]} onPick={v=>{const ind={...plan.ind};if(v)ind[s.id]=v;else delete ind[s.id];up({ind})}}/>
+      <div className="text-xs text-slate-500 mt-1">Green outline = acceptable ({s.ok.join(', ')}). Red outline = do not accept.</div></div>)}
+    <div className="rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2">
+      <div className="text-xs font-medium text-slate-400 mb-1">Vehicle status</div>
+      <Toggle id="etcs" label="ETCS serviceable" value={plan.etcs} onChange={v=>up({etcs:v})}/>
+      <Toggle id="att" label="Vehicle attended" value={plan.attended} onChange={v=>up({attended:v})}/>
+    </div>
+  </div>;
+}
+
+/* ---------- Right panel ---------- */
+function Inspector({net,sel,setSel,plan,setPlan,goSignal}){
+  const byId=Object.fromEntries(net.nodes.map(n=>[n.id,n]));const nm=id=>byId[id]?.name||id;
+  if(!sel)return <p className="text-sm text-slate-400">Tap a station, loop, siding, underpass, signal or red platform badge on the map to see its details and rules.</p>;
+  const Row=({k,v})=><div className="flex justify-between gap-3 py-1 border-b border-slate-800/70 text-sm"><span className="text-slate-400">{k}</span><span className="text-right text-slate-100">{v}</span></div>;
+  const Rule=({sev,children})=><div className={`mt-2 text-sm rounded-md border px-3 py-2 ${SEV[sev].b} ${SEV[sev].bg} ${SEV[sev].t}`}>{children}</div>;
+  if(sel.kind==='node'){const n=byId[sel.id];if(!n)return null;
+    const res=net.restrictions.filter(r=>r.node===n.id),sigs=net.signals.filter(s=>s.node===n.id);
+    const nb=net.edges.filter(e=>e.a===n.id||e.b===n.id).map(e=>nm(e.a===n.id?e.b:e.a));
+    const ups=net.underpasses.filter(u=>u.a===n.id||u.b===n.id);
+    return <div>
+      <div className="text-lg font-semibold">{n.name}</div>
+      <Row k="Type" v={TYPE_LABEL[n.type]}/><Row k="Corridor" v={n.corridor||'—'}/><Row k="Code" v={<span className="mono">{n.id}</span>}/><Row k="Connects to" v={nb.join(', ')||'—'}/>
+      {isStabling(n.type)&&<Rule sev="green">Valid shunt destination and stabling location ({n.type}).</Rule>}
+      {res.map(r=><Rule key={r.id} sev="red"><b>{r.platform}:</b> {r.noUnattended&&'rail vehicles may not be left unattended. '}{r.etcs&&'ETCS must be serviceable.'}</Rule>)}
+      {sigs.map(s=><Rule key={s.id} sev="amber">Signal {s.code}: accept {s.ok.join(', ')}; do not accept {s.all.filter(i=>!s.ok.includes(i)).join(', ')}.</Rule>)}
+      {ups.length>0&&<Rule sev="info">Corridor checkpoints on adjacent link: {ups.map(u=>u.name).join(', ')}.</Rule>}
+      <div className="grid grid-cols-2 gap-2 mt-3">
+        <button className={`${btn} bg-slate-800 hover:bg-slate-700`} onClick={()=>setPlan({...plan,origin:n.id,oPlat:'',action:plan.action==='signal'?'run':plan.action})}>Set as origin</button>
+        <button className={`${btn} bg-slate-800 hover:bg-slate-700`} onClick={()=>setPlan({...plan,dest:n.id,dPlat:'',action:['run','shunt'].includes(plan.action)?plan.action:'run'})}>Set as destination</button>
+      </div></div>;}
+  if(sel.kind==='up'){const u=net.underpasses.find(x=>x.id===sel.id);if(!u)return null;
+    return <div><div className="text-lg font-semibold">{u.name}</div><Row k="Type" v="Underpass"/><Row k="Between" v={`${nm(u.a)} – ${nm(u.b)}`}/>
+      <Rule sev="info">Automatically listed as a corridor checkpoint on any movement between {nm(u.a)} and {nm(u.b)}.</Rule></div>;}
+  if(sel.kind==='sig'){const s=net.signals.find(x=>x.id===sel.id);if(!s)return null;const cur=plan.ind[s.id];
+    return <div><div className="text-lg font-semibold">Signal <span className="mono">{s.code}</span></div><Row k="Location" v={nm(s.node)}/><Row k="All indications" v={<span className="mono">{s.all.join(' ')}</span>}/>
+      <Rule sev="green">Acceptable: <span className="mono">{s.ok.join(', ')}</span></Rule>
+      <Rule sev="red">Do not accept: <span className="mono">{s.all.filter(i=>!s.ok.includes(i)).join(', ')||'none'}</span></Rule>
+      <Row k="Current selection" v={cur?<span className={`mono font-semibold ${s.ok.includes(cur)?'text-emerald-300':'text-red-300'}`}>{cur}</span>:'None'}/>
+      <button className={`${btn} bg-slate-800 hover:bg-slate-700 w-full mt-3`} onClick={()=>goSignal(s.id)}>Open in Signal Checker</button></div>;}
+  if(sel.kind==='res'){const r=net.restrictions.find(x=>x.id===sel.id);if(!r)return null;
+    return <div><div className="text-lg font-semibold">{nm(r.node)} {r.platform}</div><Row k="Type" v="Restricted platform"/>
+      {r.noUnattended&&<Rule sev="red">Rail vehicles MAY NOT be left unattended. A Stable / Leave Unattended plan here is a hard block.</Rule>}
+      {r.etcs&&<Rule sev="red">ETCS must be serviceable for any movement or operation at this platform.</Rule>}</div>;}
+  return null;
+}
+function Verdict({ev,checked,setChecked}){
+  const st=STATUS[ev.status];const done=ev.steps.filter(s=>checked[s.id]).length;
+  const order={red:0,amber:1,green:2,info:3};const rules=[...ev.rules].sort((a,b)=>order[a.sev]-order[b.sev]);
+  return <>
+    <div className={`mx-4 mt-4 rounded-lg px-4 py-3 flex items-center gap-3 ${st.cls}`} role="status" aria-live="polite">
+      <Icon n={st.i} size={30}/><div><div className="text-2xl font-bold leading-none tracking-wide">{ev.status}</div><div className="text-sm opacity-85 mt-1">{st.sub}</div></div>
+    </div>
+    <Panel title={`Triggered rules (${rules.length})`} icon="shield">
+      {rules.length===0?<p className="text-sm text-slate-400">No rules triggered yet.</p>:
+      <ul className="grid gap-2">{rules.map((r,i)=><li key={i} className={`rounded-md border px-3 py-2 ${SEV[r.sev].b} ${SEV[r.sev].bg}`}>
+        <div className={`flex items-start gap-2 font-semibold text-sm ${SEV[r.sev].t}`}><Icon n={SEV[r.sev].i} className="mt-0.5 shrink-0"/>{r.title}</div>
+        <div className="text-sm text-slate-300 mt-0.5 pl-6">{r.text}</div></li>)}</ul>}
+    </Panel>
+    <Panel title="Action checklist" icon="list" right={ev.steps.length>0&&<span className="text-xs text-slate-400">{done} of {ev.steps.length} done</span>}>
+      {ev.steps.length===0?<p className="text-sm text-slate-400">Checks appear here once a plan is set.</p>:<>
+      <div className="h-1.5 rounded-full bg-slate-800 mb-3 overflow-hidden"><div className="h-full bg-emerald-400 transition-all" style={{width:`${done/ev.steps.length*100}%`}}/></div>
+      <ul className="grid gap-1">{ev.steps.map(s=><li key={s.id}><label className="flex items-start gap-3 min-h-[40px] py-1.5 px-2 rounded-md hover:bg-slate-900 cursor-pointer">
+        <input type="checkbox" checked={!!checked[s.id]} onChange={e=>setChecked({...checked,[s.id]:e.target.checked})} className="w-5 h-5 mt-0.5 accent-emerald-500 shrink-0"/>
+        <span className={`text-sm ${checked[s.id]?'line-through text-slate-500':s.sev==='red'?'text-red-200':s.sev==='amber'?'text-amber-200':'text-slate-200'}`}>
+          <span className={`inline-block w-2 h-2 rounded-full mr-2 align-middle ${SEV[s.sev].dot}`}/>{s.text}</span></label></li>)}</ul></>}
+    </Panel>
+  </>;
+}
+
+/* ---------- Signal Checker tab ---------- */
+function SignalChecker({net,plan,setPlan,focus}){
+  const [sid,setSid]=useState(focus||net.signals[0]?.id);useEffect(()=>{if(focus)setSid(focus)},[focus]);
+  const s=net.signals.find(x=>x.id===sid)||net.signals[0];
+  if(!s)return <div className="p-8 text-slate-400">No signals defined. Add one in the Rule & Asset Manager.</div>;
+  const cur=plan.ind[s.id];const ok=cur&&s.ok.includes(cur);const node=net.nodes.find(n=>n.id===s.node);
+  const pickInd=v=>{const ind={...plan.ind};if(v)ind[s.id]=v;else delete ind[s.id];setPlan({...plan,ind})};
+  return <div className="max-w-5xl mx-auto p-4 sm:p-8 grid gap-6">
+    <div className="flex flex-wrap items-end justify-between gap-4">
+      <div><h1 className="text-3xl sm:text-4xl font-bold leading-tight">Signal <span className="mono">{s.code}</span> · {node?.name}</h1>
+        <p className="text-slate-400 mt-1">Select the route indication displayed. Your selection is shared with the Movement Planner.</p></div>
+      {net.signals.length>1&&<select className={inp+' max-w-xs'} value={s.id} onChange={e=>setSid(e.target.value)}>{net.signals.map(x=><option key={x.id} value={x.id}>Signal {x.code}</option>)}</select>}
+    </div>
+    <div className="grid md:grid-cols-[220px_minmax(0,1fr)] gap-6 items-start">
+      <div className="mx-auto">
+        <svg width="200" height="300" viewBox="0 0 200 300" aria-label="Signal head">
+          <rect x="40" y="10" width="120" height="170" rx="20" fill="#020617" stroke="#334155" strokeWidth="3"/>
+          <rect x="94" y="180" width="12" height="110" fill="#475569"/><rect x="60" y="282" width="80" height="10" rx="3" fill="#475569"/>
+          <circle cx="100" cy="60" r="30" fill={cur?(ok?'#10b981':'#1f2937'):'#1f2937'} stroke="#0f172a" strokeWidth="4"/>
+          <circle cx="100" cy="130" r="30" fill={cur&&!ok?'#dc2626':'#1f2937'} stroke="#0f172a" strokeWidth="4"/>
+          <rect x="62" y="186" width="76" height="36" rx="6" fill="#0f172a" stroke="#334155"/>
+          <text x="100" y="212" textAnchor="middle" fontSize="24" fontWeight="700" className="mono" fill={cur?(ok?'#6ee7b7':'#fca5a5'):'#64748b'}>{cur||'—'}</text>
+        </svg>
+      </div>
+      <div className="grid gap-5">
+        <IndChips big sig={s} value={cur} onPick={pickInd}/>
+        <div className={`rounded-xl px-5 py-4 flex items-center gap-4 ${!cur?'bg-slate-800 text-slate-200':ok?'bg-emerald-500 text-emerald-950':'bg-red-600 text-white'}`} role="status" aria-live="polite">
+          <Icon n={!cur?'info':ok?'check':'x'} size={40}/>
+          <div><div className="text-3xl font-bold">{!cur?'Select an indication':ok?'ACCEPTABLE':'DO NOT ACCEPT'}</div>
+            <div className="opacity-90">{!cur?`Acceptable: ${s.ok.join(', ')}`:ok?`${cur} is acceptable — planned movement may proceed.`:`${cur} is non-acceptable. Clearance is blocked — reject / confirm with Train Control before proceeding.`}</div></div>
+        </div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-4"><div className="text-sm text-emerald-300 font-semibold">Acceptable route indications</div><div className="mono text-2xl mt-1 text-emerald-200">{s.ok.join('  ')}</div></div>
+          <div className="rounded-lg border border-red-500/40 bg-red-500/5 p-4"><div className="text-sm text-red-300 font-semibold">Non-acceptable route indications</div><div className="mono text-2xl mt-1 text-red-200">{s.all.filter(i=>!s.ok.includes(i)).join('  ')||'—'}</div></div>
+        </div>
+      </div>
+    </div>
+  </div>;
+}
+
+/* ---------- Rule & Asset Manager tab ---------- */
+function Manager({net,custom,setCustom,extra}){
+  const [msg,setMsg]=useState('');const flash=m=>{setMsg(m);setTimeout(()=>setMsg(''),3500)};
+  const byId=Object.fromEntries(net.nodes.map(n=>[n.id,n]));const nm=id=>byId[id]?.name||id;
+  const [fN,setFN]=useState({name:'',id:'',type:'station',corridor:'',link:'',x:'',y:''});
+  const [fE,setFE]=useState({a:'',b:''});
+  const [fU,setFU]=useState({name:'',edge:'',t:'0.5'});
+  const [fS,setFS]=useState({code:'',node:'',all:'',ok:''});
+  const [fR,setFR]=useState({node:'',platform:'',noUnattended:true,etcs:true});
+  const [imp,setImp]=useState('');
+  const uid=p=>p+'-'+Date.now().toString(36);
+  const add=(k,item)=>{setCustom({...custom,[k]:[...custom[k],item]});flash('Added and saved in this browser.')};
+  const addNode=()=>{if(!fN.name.trim())return flash('Give the location a name.');
+    const id=(fN.id.trim()||fN.name.trim().slice(0,4)).toUpperCase().replace(/[^A-Z0-9]/g,'')||uid('N');
+    if(byId[id])return flash(`Code ${id} already exists — choose another.`);
+    const ln=byId[fN.link];const x=fN.x!==''?+fN.x:(ln?ln.x+90:100+Math.random()*800),y=fN.y!==''?+fN.y:(ln?ln.y+70:100+Math.random()*400);
+    const nodes=[...custom.nodes,{id,name:fN.name.trim(),type:fN.type,corridor:fN.corridor.trim(),x,y,lab:'above'}];
+    const edges=ln?[...custom.edges,{id:fN.link+'-'+id,a:fN.link,b:id}]:custom.edges;
+    setCustom({...custom,nodes,edges});setFN({name:'',id:'',type:'station',corridor:'',link:'',x:'',y:''});flash(`${fN.name} added${ln?' and linked to '+ln.name:''}.`)};
+  const del=(k,id)=>{let c={...custom,[k]:custom[k].filter(x=>x.id!==id)};
+    if(k==='nodes'){c.edges=c.edges.filter(e=>e.a!==id&&e.b!==id);c.signals=c.signals.filter(s=>s.node!==id);c.restrictions=c.restrictions.filter(r=>r.node!==id);c.underpasses=c.underpasses.filter(u=>u.a!==id&&u.b!==id)}
+    setCustom(c)};
+  const exportText=JSON.stringify({app:'AOR Network Visualizer',version:2,custom,signals:extra.signals,tsrs:extra.tsrs,platforms:extra.platforms,rules:extra.rules},null,2);
+  const doImport=txt=>{try{const d=JSON.parse(txt);const src=d.custom||d;const c={};
+      KEYS.forEach(k=>{if(src[k]!==undefined&&!Array.isArray(src[k]))throw new Error(k+' must be a list');c[k]=(src[k]||[]).filter(x=>x&&typeof x==='object')});
+      setCustom(c);if(Array.isArray(d.signals))extra.setSignals(d.signals);if(Array.isArray(d.tsrs))extra.setTsrs(d.tsrs);if(Array.isArray(d.rules))extra.setRules(d.rules);if(d.platforms&&typeof d.platforms==='object')extra.setPlatforms(d.platforms);setImp('');flash(`Imported ${KEYS.map(k=>c[k].length).reduce((a,b)=>a+b,0)} custom items.`)}catch(e){flash('Import failed: '+e.message)}};
+  const copy=async()=>{try{await navigator.clipboard.writeText(exportText);flash('JSON copied to clipboard.')}catch(e){flash('Copy blocked — select the text and copy it manually.')}};
+  const Card=({title,children,onAdd})=><div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-3 content-start">
+    <h3 className="font-semibold text-slate-100">{title}</h3>{children}<button onClick={onAdd} className={`${btn} bg-sky-500 text-sky-950 hover:bg-sky-400`}><Icon n="plus"/>Add</button></div>;
+  const Sel=({v,on,children})=><select className={inp} value={v} onChange={e=>on(e.target.value)}>{children}</select>;
+  const NodeOpts=()=><><option value="">Select location…</option>{net.nodes.map(n=><option key={n.id} value={n.id}>{n.name}</option>)}</>;
+  const all=[...net.nodes.map(n=>['nodes',n,`${n.name} · ${TYPE_LABEL[n.type]}`]),...net.edges.map(e=>['edges',e,`Track ${nm(e.a)} – ${nm(e.b)}`]),
+    ...net.underpasses.map(u=>['underpasses',u,`${u.name} (${nm(u.a)}–${nm(u.b)})`]),...net.signals.map(s=>['signals',s,`Signal ${s.code} at ${nm(s.node)} · accept ${s.ok.join('/')}`]),
+    ...net.restrictions.map(r=>['restrictions',r,`${nm(r.node)} ${r.platform} · ${[r.noUnattended&&'no unattended',r.etcs&&'ETCS required'].filter(Boolean).join(', ')}`])];
+  return <div className="max-w-6xl mx-auto p-4 sm:p-8 grid gap-6">
+    <div><h1 className="text-3xl sm:text-4xl font-bold">Rule & Asset Manager</h1><p className="text-slate-400 mt-1">Add locations, track links, underpasses, signals and platform restrictions. Additions save in this browser and feed the map and rules engine straight away.</p></div>
+    {msg&&<div className="rounded-md border border-sky-500/40 bg-sky-500/10 text-sky-200 px-4 py-2 text-sm" role="status">{msg}</div>}
+    <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+      <Card title="Station, loop or siding" onAdd={addNode}>
+        <input className={inp} placeholder="Name, e.g. Otahuhu" value={fN.name} onChange={e=>setFN({...fN,name:e.target.value})}/>
+        <div className="grid grid-cols-2 gap-2"><input className={inp} placeholder="Code, e.g. OTA" value={fN.id} onChange={e=>setFN({...fN,id:e.target.value})}/>
+          <Sel v={fN.type} on={v=>setFN({...fN,type:v})}>{Object.entries(TYPE_LABEL).map(([k,t])=><option key={k} value={k}>{t}</option>)}</Sel></div>
+        <input className={inp} placeholder="Corridor (optional)" value={fN.corridor} onChange={e=>setFN({...fN,corridor:e.target.value})}/>
+        <div><Label>Connect to</Label><Sel v={fN.link} on={v=>setFN({...fN,link:v})}><NodeOpts/></Sel></div>
+        <div className="grid grid-cols-2 gap-2"><input className={inp} inputMode="numeric" placeholder="Map X (0–1000)" value={fN.x} onChange={e=>setFN({...fN,x:e.target.value})}/><input className={inp} inputMode="numeric" placeholder="Map Y (0–600)" value={fN.y} onChange={e=>setFN({...fN,y:e.target.value})}/></div>
+      </Card>
+      <Card title="Track link" onAdd={()=>{if(!fE.a||!fE.b||fE.a===fE.b)return flash('Pick two different locations.');add('edges',{id:uid('E'),a:fE.a,b:fE.b});setFE({a:'',b:''})}}>
+        <div><Label>From</Label><Sel v={fE.a} on={v=>setFE({...fE,a:v})}><NodeOpts/></Sel></div>
+        <div><Label>To</Label><Sel v={fE.b} on={v=>setFE({...fE,b:v})}><NodeOpts/></Sel></div>
+      </Card>
+      <Card title="Underpass / corridor checkpoint" onAdd={()=>{const e=net.edges.find(x=>x.id===fU.edge);if(!fU.name.trim()||!e)return flash('Name the underpass and choose its track link.');add('underpasses',{id:uid('UP'),name:fU.name.trim(),a:e.a,b:e.b,t:Math.min(.95,Math.max(.05,+fU.t||.5))});setFU({name:'',edge:'',t:'0.5'})}}>
+        <input className={inp} placeholder="Name, e.g. Main Hwy Underpass" value={fU.name} onChange={e=>setFU({...fU,name:e.target.value})}/>
+        <div><Label>On track link</Label><Sel v={fU.edge} on={v=>setFU({...fU,edge:v})}><option value="">Select link…</option>{net.edges.map(e=><option key={e.id} value={e.id}>{nm(e.a)} – {nm(e.b)}</option>)}</Sel></div>
+        <div><Label>Position along link (0.05–0.95)</Label><input className={inp} inputMode="decimal" value={fU.t} onChange={e=>setFU({...fU,t:e.target.value})}/></div>
+      </Card>
+      <Card title="Signal & route indications" onAdd={()=>{const sp=s=>s.split(/[,\s]+/).map(x=>x.trim().toUpperCase()).filter(Boolean);const al=sp(fS.all),ok=sp(fS.ok).filter(x=>al.includes(x));
+          if(!fS.code.trim()||!fS.node||!al.length)return flash('Signal needs a number, location and indications.');add('signals',{id:uid('SIG'),code:fS.code.trim(),node:fS.node,all:al,ok});setFS({code:'',node:'',all:'',ok:''})}}>
+        <div className="grid grid-cols-2 gap-2"><input className={inp} placeholder="Signal no." value={fS.code} onChange={e=>setFS({...fS,code:e.target.value})}/><Sel v={fS.node} on={v=>setFS({...fS,node:v})}><NodeOpts/></Sel></div>
+        <div><Label>All indications (comma separated)</Label><input className={inp+' mono'} placeholder="D1, U1, L, S" value={fS.all} onChange={e=>setFS({...fS,all:e.target.value})}/></div>
+        <div><Label>Acceptable indications</Label><input className={inp+' mono'} placeholder="D1, U1" value={fS.ok} onChange={e=>setFS({...fS,ok:e.target.value})}/></div>
+        <div className="text-xs text-slate-500">Anything not listed as acceptable is treated as Do Not Accept.</div>
+      </Card>
+      <Card title="Platform restriction" onAdd={()=>{if(!fR.node||!fR.platform.trim())return flash('Choose a location and name the platform.');add('restrictions',{id:uid('R'),node:fR.node,platform:fR.platform.trim(),noUnattended:fR.noUnattended,etcs:fR.etcs});setFR({node:'',platform:'',noUnattended:true,etcs:true})}}>
+        <Sel v={fR.node} on={v=>setFR({...fR,node:v})}><NodeOpts/></Sel>
+        <input className={inp} placeholder="Platform, e.g. Platform 2 (Up Main)" value={fR.platform} onChange={e=>setFR({...fR,platform:e.target.value})}/>
+        {[['noUnattended','Vehicles may not be left unattended'],['etcs','ETCS must be serviceable']].map(([k,t])=><label key={k} className="flex items-center gap-2 text-sm text-slate-300 min-h-[32px]"><input type="checkbox" className="w-5 h-5 accent-red-500" checked={fR[k]} onChange={e=>setFR({...fR,[k]:e.target.checked})}/>{t}</label>)}
+      </Card>
+      <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-3 content-start">
+        <h3 className="font-semibold text-slate-100">Backup — export / import JSON</h3>
+        <Label>Export (custom assets, signals, speed restrictions, platforms, rules)</Label>
+        <textarea readOnly value={exportText} rows={5} className={inp+' mono text-xs'} onFocus={e=>e.target.select()}/>
+        <button onClick={copy} className={`${btn} bg-slate-800 hover:bg-slate-700`}><Icon n="copy"/>Copy export JSON</button>
+        <Label>Import (paste JSON or choose a .json file)</Label>
+        <textarea value={imp} onChange={e=>setImp(e.target.value)} rows={3} className={inp+' mono text-xs'} placeholder='{"custom":{"nodes":[...]}}'/>
+        <div className="grid grid-cols-2 gap-2">
+          <button onClick={()=>doImport(imp)} className={`${btn} bg-sky-500 text-sky-950 hover:bg-sky-400`}><Icon n="upload"/>Import</button>
+          <label className={`${btn} bg-slate-800 hover:bg-slate-700 cursor-pointer`}><Icon n="download"/>From file<input type="file" accept=".json,application/json" className="sr-only" onChange={e=>{const f=e.target.files[0];if(f)f.text().then(doImport);e.target.value=''}}/></label>
+        </div>
+        <button onClick={()=>{setCustom(EMPTY);flash('Custom additions cleared. Preloaded network kept.')}} className={`${btn} border border-red-500/50 text-red-300 hover:bg-red-500/10`}><Icon n="reset"/>Clear custom additions</button>
+      </div>
+    </div>
+    <div className="rounded-xl border border-slate-800">
+      <div className="px-4 py-3 border-b border-slate-800 font-semibold">Network register ({all.length})</div>
+      <ul className="divide-y divide-slate-800">{all.map(([k,item,t])=><li key={k+item.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+        <span className="text-slate-200">{t}</span>
+        {item.base?<span className="text-xs text-slate-500 shrink-0">Preloaded</span>:<button onClick={()=>del(k,item.id)} aria-label={'Delete '+t} className="w-10 h-10 grid place-items-center rounded-md text-red-300 hover:bg-red-500/10 shrink-0"><Icon n="trash"/></button>}
+      </li>)}</ul>
+    </div>
+  </div>;
+}
+
+/* ---------- Real network geometry (KiwiRail open data: KM posts + locations) ---------- */
+const GEO={"lines":{"ONHGA":[[0.0,1251.7,-4631.9],[0.5,1311.3,-4187.4],[1.0,878.9,-3938.6],[1.5,496.4,-3618.0],[2.0,113.9,-3296.2],[2.5,-233.1,-2938.0],[3.0,-701.0,-2803.1],[3.5,-1182.3,-2711.3]],"NWMKT":[[0.0,-1878.0,-8577.2],[0.5,-1841.5,-9067.1],[1.0,-1594.2,-9493.9],[1.5,-1751.7,-9956.1],[2.0,-1956.3,-10409.4],[2.5,-2144.0,-10869.4],[3.0,-1971.4,-11225.5]],"NIMT":[[625.5,11349.8,30898.8],[626.0,11321.4,30401.2],[626.5,11131.0,29956.7],[627.0,10949.5,29501.1],[627.5,10685.3,29082.1],[628.0,10372.1,28694.0],[628.5,10056.3,28305.8],[629.0,9738.7,27924.4],[629.5,9451.4,27518.6],[630.0,9450.5,27024.3],[630.5,9398.9,26533.3],[631.0,9408.7,26060.1],[631.5,9303.7,25568.0],[632.0,9034.1,25188.8],[632.5,8935.4,24671.3],[633.0,8670.3,24251.1],[633.5,8407.0,23824.3],[634.0,8399.8,23343.3],[634.5,8651.6,22913.1],[635.0,8872.2,22463.1],[635.5,9171.1,22025.2],[636.0,9385.5,21618.3],[636.5,9798.3,21331.9],[637.0,10083.9,20932.8],[637.5,10404.2,20555.7],[638.0,10782.3,20227.3],[638.5,11157.7,19906.6],[639.0,11539.3,19579.3],[639.5,11920.1,19257.6],[640.0,12292.0,18921.4],[640.5,12558.0,18496.8],[641.0,12809.7,18066.7],[641.5,13029.5,17622.2],[642.0,13376.4,17261.7],[642.5,13652.2,16852.6],[643.0,13734.9,16363.8],[643.5,13757.2,15862.9],[644.0,13814.1,15372.0],[644.5,13930.6,14889.9],[645.0,14030.3,14403.4],[645.5,13917.3,13922.4],[646.0,13604.2,13542.0],[646.5,13297.2,13156.1],[647.0,13060.6,12717.1],[647.5,12783.9,12300.3],[648.0,12497.5,11892.2],[648.5,12205.7,11487.5],[649.0,11873.8,11117.1],[649.5,11504.6,10782.1],[650.0,11115.9,10469.1],[650.5,10722.7,10157.3],[651.0,10337.4,9842.2],[651.5,9974.5,9499.4],[652.0,9625.7,9145.6],[652.5,9264.6,8798.4],[653.0,8909.6,8447.9],[653.5,8553.7,8101.8],[654.0,8117.8,7854.1],[654.5,7684.6,7607.5],[655.0,7262.9,7395.2],[655.5,6860.8,7159.7],[656.0,6400.0,6842.3],[656.5,5993.4,6553.7],[657.0,5701.6,6165.6],[657.5,5537.0,5697.9],[658.0,5384.9,5220.2],[658.5,5175.0,4771.3],[659.0,4954.3,4325.7],[659.5,4765.7,3865.7],[660.0,4569.1,3405.7],[660.5,4335.1,2967.8],[661.0,4078.0,2538.8],[661.5,3829.8,2108.6],[662.0,3593.2,1667.5],[662.5,3358.3,1229.6],[663.0,3128.8,787.3],[663.5,3045.2,298.5],[664.0,2974.9,-194.6],[664.5,2915.3,-687.8],[665.0,2850.4,-1182.0],[665.5,2773.9,-1673.0],[666.0,2690.2,-2163.9],[666.5,2856.6,-2598.5],[667.0,3273.8,-2874.9],[667.5,3680.4,-3161.3],[668.0,3847.6,-3614.7],[668.5,3747.1,-4103.4],[669.0,3712.4,-4595.5],[669.5,3847.6,-5073.1],[670.0,4131.4,-5477.8],[670.5,4474.8,-5841.6],[671.0,4721.2,-6272.9],[671.5,4862.7,-6750.5],[672.0,4943.6,-7239.3],[672.5,4852.9,-7725.8],[673.0,4740.8,-8206.8],[673.5,4477.5,-8614.8],[674.0,4030.9,-8833.8],[674.5,3584.3,-9056.0],[675.0,3137.7,-9277.2],[675.5,2640.4,-9343.5],[676.0,2148.4,-9280.5],[676.5,1665.4,-9307.0],[677.0,1214.3,-9516.0],[677.5,760.6,-9721.7],[678.0,375.4,-10037.9],[679.0,-295.4,-10775.4],[679.5,-631.6,-11144.8],[680.0,-1095.1,-11263.1],[680.5,-1591.5,-11248.7],[681.0,-2046.1,-11427.8],[681.5,-2521.2,-11582.6],[682.0,-2999.8,-11727.5],[682.5,-3215.1,-11299.6],[683.0,-3434.8,-10863.9],[683.5,-3648.4,-10426.0],[684.0,-3592.3,-9932.9],[684.5,-3485.6,-9465.1],[685.0,-3755.1,-9088.1]],"MISBS":[[0.0,8854.4,24541.9],[1.0,8408.7,25430.9],[2.0,7600.1,25882.1],[3.0,6615.3,25871.0],[4.0,5733.6,26273.5],[5.0,4839.6,26669.3],[6.0,3853.0,26559.9],[7.0,2874.4,26730.2],[8.0,1950.1,27047.5],[9.0,1285.5,27779.5],[10.0,419.0,28263.8],[11.0,-510.6,28601.1],[12.0,-1459.9,28460.6],[13.0,-2394.9,28102.4],[14.0,-3282.7,27653.5],[15.0,-4207.9,27363.7],[16.0,-4646.5,28204.1],[17.0,-5599.3,28451.8]],"MANUK":[[0.0,5319.1,5017.8],[1.0,6202.5,5161.6],[1.735,6874.1,4864.2]],"NAL":[[0.0,2688.4,-2171.7],[0.5,2489.2,-2626.1],[1.0,2225.0,-3048.5],[1.5,1959.8,-3470.9],[2.0,1695.6,-3892.2],[2.5,1435.9,-4317.9],[3.0,1151.2,-4719.3],[3.5,924.3,-5149.4],[4.0,757.1,-5616.1],[4.5,535.6,-6060.6],[5.0,155.7,-6382.3],[5.5,-245.5,-6678.7],[6.0,-653.0,-6965.1],[6.5,-1035.5,-7282.4],[7.0,-1361.1,-7661.7],[7.5,-1659.2,-8060.8],[8.0,-1870.0,-8507.6],[8.5,-1866.4,-8999.6],[9.0,-2151.1,-9297.1],[9.5,-2633.3,-9340.2],[10.0,-3103.9,-9176.5],[10.5,-3562.1,-9047.2],[11.0,-4036.2,-8956.5],[11.5,-4494.4,-8798.4],[12.0,-4917.0,-8572.8],[12.5,-5377.8,-8403.6],[13.0,-5843.1,-8245.5],[13.5,-6320.8,-8111.7],[14.0,-6814.5,-8064.2],[14.5,-7261.1,-7865.1],[15.0,-7493.3,-7431.7],[15.5,-7792.2,-7041.4],[16.0,-8116.1,-6659.9],[16.5,-8468.3,-6309.4],[17.0,-8919.4,-6080.5],[17.5,-8986.1,-5597.3],[18.0,-9104.4,-5115.2],[18.5,-9359.7,-4695.0],[19.0,-9853.5,-4659.6],[19.5,-10319.7,-4481.6],[20.0,-10792.0,-4345.6],[20.5,-11282.2,-4265.9],[21.0,-11771.5,-4325.7],[21.5,-12236.8,-4251.6],[22.0,-12735.0,-4277.0],[22.5,-13202.0,-4449.5],[23.0,-13660.2,-4639.7],[23.5,-14122.8,-4827.7],[24.0,-14500.9,-5142.8],[24.5,-14832.7,-5514.3],[25.0,-14962.6,-5983.2],[25.5,-14984.8,-6480.7],[26.0,-15008.0,-6977.2],[26.5,-15040.0,-7473.7],[27.0,-15138.8,-7951.4],[27.5,-15500.8,-8268.7],[28.0,-15961.7,-8463.3],[28.5,-16398.5,-8690.0],[29.0,-16805.0,-8944.3],[29.5,-17298.8,-9030.6],[30.0,-17790.7,-9122.4],[30.5,-18288.0,-9120.1],[31.0,-18785.3,-9091.4],[31.5,-19278.2,-9150.0],[32.0,-19766.6,-9231.8],[32.5,-20235.4,-9205.3],[33.0,-20656.2,-9014.0],[34.0,-21609.9,-9698.4],[34.5,-22014.7,-9982.6],[35.0,-22431.0,-10248.0],[35.5,-22795.8,-10572.0],[36.0,-22812.7,-11060.7],[36.5,-22674.8,-11534.0],[37.0,-22491.5,-11996.2],[38.0,-22305.6,-12962.6],[39.0,-21993.3,-13900.3],[40.0,-21693.5,-14850.1],[41.0,-21497.8,-15826.5],[42.0,-21439.1,-16817.2],[43.0,-21352.8,-17807.9],[44.0,-21276.3,-18799.8],[45.0,-22051.1,-19388.0],[46.0,-23014.6,-19618.0],[47.0,-23923.8,-19990.7],[48.0,-24873.9,-20277.1],[49.0,-25869.4,-20333.5],[50.0,-26864.9,-20311.3]]},"stations":[{"name":"Patumahoe","kind":"Place","line":"MISBS","km":6.713,"x":3160.8,"y":26715.8,"approx":false},{"name":"Wiri","kind":"Yard","line":"NIMT","km":657.593,"x":5442.7,"y":5630.4,"approx":false},{"name":"Sylvia Park","kind":"Station","line":"NIMT","km":668.3,"x":3789.8,"y":-3908.8,"approx":false},{"name":"Kingsland","kind":"Station","line":"NAL","km":12.049,"x":-4959.7,"y":-8549.6,"approx":false},{"name":"Newmarket","kind":"Station","line":"NAL","km":8.425,"x":-1893.1,"y":-8925.5,"approx":false},{"name":"Pukekohe","kind":"Station","line":"NIMT","km":628.863,"x":9830.4,"y":28025.0,"approx":false},{"name":"Middlemore","kind":"Station","line":"NIMT","km":662.262,"x":3480.2,"y":1433.0,"approx":false},{"name":"Te Mahia","kind":"Station","line":"NIMT","km":652.252,"x":9439.8,"y":8975.3,"approx":false},{"name":"Greenlane","kind":"Station","line":"NAL","km":5.471,"x":-218.8,"y":-6665.4,"approx":false},{"name":"Mt Albert","kind":"Station","line":"NAL","km":15.24,"x":-7621.4,"y":-7232.6,"approx":false},{"name":"Otahuhu","kind":"Station","line":"NIMT","km":664.15,"x":2959.8,"y":-342.8,"approx":false},{"name":"Sunnyvale","kind":"Station","line":"NAL","km":24.893,"x":-14962.6,"y":-5874.8,"approx":false},{"name":"Grafton","kind":"Station","line":"NAL","km":9.534,"x":-2667.1,"y":-9334.7,"approx":false},{"name":"Manukau","kind":"Station","line":"MANUK","km":1.735,"x":6874.1,"y":4864.2,"approx":false},{"name":"Swanson","kind":"Station","line":"NAL","km":32.095,"x":-19858.2,"y":-9265.0,"approx":false},{"name":"Baldwin Avenue","kind":"Station","line":"NAL","km":14.257,"x":-7063.6,"y":-8005.6,"approx":false},{"name":"Orakei","kind":"Station","line":"NIMT","km":677.406,"x":846.9,"y":-9684.1,"approx":false},{"name":"Glen Innes","kind":"Station","line":"NIMT","km":672.652,"x":4816.4,"y":-7871.8,"approx":false},{"name":"Waitemat\u0101 (britomart)","kind":"Station","line":"NIMT","km":681.884,"x":-2885.1,"y":-11707.6,"approx":false},{"name":"Parnell","kind":"Station","line":"NWMKT","km":2.123,"x":-1997.2,"y":-10524.4,"approx":false},{"name":"Maungawhau (Mt Eden)","kind":"Station","line":"NAL","km":10.584,"x":-3648.4,"y":-9067.1,"approx":false},{"name":"New Lynn","kind":"Station","line":"NAL","km":19.482,"x":-10305.4,"y":-4494.8,"approx":false},{"name":"Mission Bush","kind":"Yard","line":"MISBS","km":17.0,"x":-5767.4,"y":28410.9,"approx":false},{"name":"Paerata","kind":"Place","line":"NIMT","km":633.309,"x":8519.9,"y":23980.2,"approx":false},{"name":"Takaanini","kind":"Station","line":"NIMT","km":650.626,"x":10625.7,"y":10077.7,"approx":false},{"name":"Meadowbank","kind":"Station","line":"NIMT","km":676.309,"x":1847.8,"y":-9253.9,"approx":false},{"name":"Papatoetoe","kind":"Station","line":"NIMT","km":660.395,"x":4393.9,"y":3054.1,"approx":false},{"name":"Ellerslie","kind":"Station","line":"NAL","km":4.11,"x":719.7,"y":-5720.0,"approx":false},{"name":"Westfield","kind":"Yard","line":"NIMT","km":664.988,"x":2738.3,"y":-1155.5,"approx":false},{"name":"Avondale","kind":"Station","line":"NAL","km":17.267,"x":-8978.1,"y":-5826.1,"approx":false},{"name":"Henderson","kind":"Station","line":"NAL","km":26.661,"x":-15040.9,"y":-7634.0,"approx":false},{"name":"Homai","kind":"Station","line":"NIMT","km":655.729,"x":6646.4,"y":7019.2,"approx":false},{"name":"Panmure","kind":"Station","line":"NIMT","km":670.373,"x":4393.0,"y":-5744.3,"approx":false},{"name":"Waitakere","kind":"Operational","line":"NAL","km":36.072,"x":-22778.9,"y":-11124.9,"approx":false},{"name":"Fruitvale Road","kind":"Station","line":"NAL","km":21.057,"x":-11828.5,"y":-4340.0,"approx":false},{"name":"Manurewa","kind":"Station","line":"NIMT","km":653.5,"x":8560.9,"y":8094.0,"approx":false},{"name":"Tamaki","kind":"Place","line":"NIMT","km":671.261,"x":4865.4,"y":-6501.8,"approx":false},{"name":"Sturges Road","kind":"Station","line":"NAL","km":27.975,"x":-15934.1,"y":-8463.3,"approx":false},{"name":"The Strand","kind":"Place","line":"NIMT","km":680.703,"x":-1825.5,"y":-11196.7,"approx":false},{"name":"Auckland","kind":"Yard","line":"NIMT","km":680.179,"x":-1273.9,"y":-11287.4,"approx":false},{"name":"Remuera","kind":"Station","line":"NAL","km":6.908,"x":-1298.0,"y":-7594.2,"approx":false},{"name":"Huapai","kind":"Place","line":"NAL","km":45.555,"x":-22573.4,"y":-19569.4,"approx":false},{"name":"Glen Eden","kind":"Station","line":"NAL","km":22.372,"x":-13086.4,"y":-4394.2,"approx":false},{"name":"Onehunga","kind":"Station","line":"ONHGA","km":3.5,"x":-1218.8,"y":-2665.9,"approx":false},{"name":"Glenbrook","kind":"Yard","line":"MISBS","km":11.766,"x":-1250.8,"y":28582.3,"approx":false},{"name":"Papakura","kind":"Station","line":"NIMT","km":647.03,"x":13039.2,"y":12695.0,"approx":false},{"name":"Puhinui","kind":"Station","line":"NIMT","km":658.909,"x":4993.5,"y":4407.5,"approx":false},{"name":"Penrose","kind":"Station","line":"NAL","km":2.595,"x":1400.3,"y":-4407.5,"approx":false},{"name":"Te Papapa","kind":"Station","line":"ONHGA","km":1.984,"x":128.1,"y":-3304.0,"approx":false},{"name":"Ranui","kind":"Station","line":"NAL","km":29.684,"x":-17480.2,"y":-9060.4,"approx":false},{"name":"Morningside","kind":"Station","line":"NAL","km":12.916,"x":-5771.0,"y":-8288.6,"approx":false},{"name":"Te Waihorotiu (aotea)","kind":"Station","line":"NIMT","km":682.582,"x":-3220.4,"y":-11212.2,"approx":true},{"name":"Karanga-a-Hape","kind":"Station","line":"NIMT","km":683.627,"x":-3496.2,"y":-10316.6,"approx":true}]};
+const LINE_NAMES={NIMT:'North Island Main Trunk',NAL:'North Auckland Line',NWMKT:'Newmarket Line',ONHGA:'Onehunga Branch',MANUK:'Manukau Branch',MISBS:'Mission Bush Branch'};
+const LINES=Object.keys(LINE_NAMES);
+const MAJOR=['Waitematā (Britomart)','Newmarket','Otahuhu','Papakura','Henderson','Swanson','Manukau','Pukekohe','Westfield','Onehunga','Puhinui','Penrose','Glen Innes','Wiri','Ellerslie','Greenlane'];
+const RESTRICT_MAP={Newmarket:'NMKT',Papakura:'PUK'};
+const usePersist=(k,init)=>{const [v,setV]=useState(()=>load(k,init));
+  const set=useCallback(n=>setV(prev=>{const val=typeof n==='function'?n(prev):n;save(k,val);return val}),[k]);return [v,set]};
+const lineRange=l=>{const p=GEO.lines[l];return [p[0][0],p[p.length-1][0]]};
+function kmPt(line,km){const p=GEO.lines[line];if(!p||km==null||km<p[0][0]||km>p[p.length-1][0])return null;
+  for(let i=0;i<p.length-1;i++){const [k1,x1,y1]=p[i],[k2,x2,y2]=p[i+1];if(km>=k1&&km<=k2){const t=k2===k1?0:(km-k1)/(k2-k1);return{x:x1+(x2-x1)*t,y:y1+(y2-y1)*t,a:Math.atan2(y2-y1,x2-x1)}}}return null}
+function segPts(line,a,b){const lo=Math.min(a,b),hi=Math.max(a,b),out=[];const s=kmPt(line,lo);if(s)out.push([s.x,s.y]);
+  GEO.lines[line].forEach(([k,x,y])=>{if(k>lo&&k<hi)out.push([x,y])});const e=kmPt(line,hi);if(e)out.push([e.x,e.y]);return out}
+function nearestTrack(x,y){let best=null;
+  for(const [line,p] of Object.entries(GEO.lines))for(let i=0;i<p.length-1;i++){const [k1,x1,y1]=p[i],[k2,x2,y2]=p[i+1];const dx=x2-x1,dy=y2-y1,d2=dx*dx+dy*dy;
+    const t=d2?Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/d2)):0;const d=Math.hypot(x-(x1+t*dx),y-(y1+t*dy));
+    if(!best||d<best.d)best={line,km:k1+t*(k2-k1),d}}return best}
+const fmtKm=k=>(+k).toFixed(3);
+const fmtM=m=>Math.abs(m)>=1000?(Math.abs(m)/1000).toFixed(2)+' km':Math.round(Math.abs(m))+' m';
+function parseKm(s){s=String(s||'').trim().replace(/,/g,'.');if(!s)return null;
+  let m=s.match(/^(\d+(?:\.\d+)?)\s*(?:km)?\s*(?:\+|km)\s*(\d+)\s*m?$/i);if(m)return +m[1]+(+m[2])/1000;
+  const v=parseFloat(s);return isNaN(v)?null:v}
+const stationsOn=l=>GEO.stations.filter(s=>s.line===l).sort((a,b)=>a.km-b.km);
+function dirHint(line,dir){const st=stationsOn(line).filter(s=>s.kind==='Station');const e=dir==='inc'?st[st.length-1]:st[0];return e?`towards ${e.name}`:''}
+function describe(line,km,signals,tsrs){
+  const st=stationsOn(line);const below=[...st].reverse().find(s=>s.km<=km),above=st.find(s=>s.km>km);
+  const sg=signals.filter(s=>s.line===line).sort((a,b)=>a.km-b.km);
+  const sb=[...sg].reverse().find(s=>s.km<=km),sa=sg.find(s=>s.km>km);
+  const tsr=tsrs.filter(t=>t.line===line&&km>=Math.min(t.from,t.to)-1e-9&&km<=Math.max(t.from,t.to)+1e-9);
+  const post=Math.floor(km+1e-9);return{below,above,sb,sa,tsr,post,past:(km-post)*1000};
+}
+
+/* ---------- Geographic map ---------- */
+const BB=(()=>{let a=1e9,b=1e9,c=-1e9,d=-1e9;Object.values(GEO.lines).forEach(p=>p.forEach(([k,x,y])=>{a=Math.min(a,x);b=Math.min(b,y);c=Math.max(c,x);d=Math.max(d,y)}));
+  return{x:a-1500,y:b-1500,w:c-a+3000,h:d-b+3000}})();
+function GeoMap({signals,tsrs,pin,setPin,focus,onStation,onSignal,selStation,block,gps,onCentre,onUserPan,cross}){
+  const wrap=useRef(null);const [vb,setVb]=useState(BB);const [px,setPx]=useState({w:800,h:600});
+  useEffect(()=>{const ro=new ResizeObserver(e=>{const r=e[0].contentRect;if(r.width)setPx({w:r.width,h:r.height})});ro.observe(wrap.current);return()=>ro.disconnect()},[]);
+  useEffect(()=>{if(!focus)return;if(focus.keep){setVb(v=>v.w<6000?{...v,x:focus.x-v.w/2,y:focus.y-v.h/2}:(()=>{const asp=px.w/px.h||1;const w=focus.span*Math.max(1,asp),hh=w/asp;return{x:focus.x-w/2,y:focus.y-hh/2,w,h:hh}})());return}const asp=px.w/px.h||1;const w=focus.span*Math.max(1,asp),h=w/asp;setVb({x:focus.x-w/2,y:focus.y-h/2,w,h})},[focus]);
+  const u=Math.max(vb.w/px.w,vb.h/px.h);
+  const toWorld=(cx,cy)=>{const r=wrap.current.getBoundingClientRect();const ox=(r.width-vb.w/u)/2,oy=(r.height-vb.h/u)/2;return{x:vb.x+(cx-r.left-ox)*u,y:vb.y+(cy-r.top-oy)*u}};
+  const zoomAt=(k,cx,cy)=>setVb(v=>{const nw=Math.min(BB.w*2,Math.max(250,v.w*k)),f=nw/v.w;const p=cx==null?{x:v.x+v.w/2,y:v.y+v.h/2}:toWorld(cx,cy);return{x:p.x-(p.x-v.x)*f,y:p.y-(p.y-v.y)*f,w:nw,h:v.h*f}});
+  useEffect(()=>{const el=wrap.current;const onWheel=e=>{e.preventDefault();zoomAt(e.deltaY>0?1.15:1/1.15,e.clientX,e.clientY)};el.addEventListener('wheel',onWheel,{passive:false});return()=>el.removeEventListener('wheel',onWheel)});
+  const ptrs=useRef(new Map());const g=useRef(null);
+  const down=e=>{wrap.current.setPointerCapture(e.pointerId);ptrs.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    const arr=[...ptrs.current.values()];g.current={vb,u,moved:arr.length>1,start:arr.map(p=>({...p})),d:arr.length>1?Math.hypot(arr[0].x-arr[1].x,arr[0].y-arr[1].y):0}};
+  const move=e=>{if(!ptrs.current.has(e.pointerId)||!g.current)return;ptrs.current.set(e.pointerId,{x:e.clientX,y:e.clientY});const arr=[...ptrs.current.values()],G=g.current;
+    if(arr.length===1){const dx=arr[0].x-G.start[0].x,dy=arr[0].y-G.start[0].y;if(Math.abs(dx)+Math.abs(dy)>6&&!G.moved){G.moved=true;onUserPan&&onUserPan()}if(G.moved)setVb({...G.vb,x:G.vb.x-dx*G.u,y:G.vb.y-dy*G.u})}
+    else if(arr.length===2&&G.d){const d=Math.hypot(arr[0].x-arr[1].x,arr[0].y-arr[1].y);const k=G.d/d;const nw=Math.min(BB.w*2,Math.max(250,G.vb.w*k)),f=nw/G.vb.w;
+      const r=wrap.current.getBoundingClientRect();const mx=(G.start[0].x+G.start[1].x)/2,my=(G.start[0].y+G.start[1].y)/2;
+      const ox=(r.width-G.vb.w/G.u)/2,oy=(r.height-G.vb.h/G.u)/2;const wx=G.vb.x+(mx-r.left-ox)*G.u,wy=G.vb.y+(my-r.top-oy)*G.u;
+      setVb({x:wx-(wx-G.vb.x)*f,y:wy-(wy-G.vb.y)*f,w:nw,h:G.vb.h*f})}};
+  const up=e=>{const G=g.current;ptrs.current.delete(e.pointerId);
+    if(G&&!G.moved&&ptrs.current.size===0){const w=toWorld(e.clientX,e.clientY);const tol=14*u;
+      const s=GEO.stations.map(s=>({s,d:Math.hypot(s.x-w.x,s.y-w.y)})).sort((a,b)=>a.d-b.d)[0];
+      const sg=signals.map(x=>{const p=kmPt(x.line,x.km);return{x,d:p?Math.hypot(p.x-w.x,p.y-w.y):1e9}}).sort((a,b)=>a.d-b.d)[0];
+      if(sg&&sg.d<tol&&onSignal)onSignal(sg.x);else if(s&&s.d<tol)onStation(s.s);else{const t=nearestTrack(w.x,w.y);if(t&&t.d<28*u)setPin({line:t.line,km:Math.round(t.km*1000)/1000})}}
+    if(ptrs.current.size===0)g.current=null;else g.current={...g.current,moved:true}};
+  useEffect(()=>{onCentre&&onCentre({x:vb.x+vb.w/2,y:vb.y+vb.h/2})},[vb]);
+  const every=u<9?1:u<22?5:u<60?10:null;const showAll=u<18,showMajor=u<70;
+  const pinPt=pin&&kmPt(pin.line,pin.km);
+  const sigCol={departure:'#60a5fa',absolute:'#f8fafc',permissive:'#fbbf24'};
+  return <div ref={wrap} className="relative w-full h-full bg-[#0d1218] overflow-hidden select-none" style={{touchAction:'none'}} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+    <svg className="absolute inset-0 w-full h-full" viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label="Auckland rail network with km posts">
+      {block&&<polyline points={segPts(block.line,block.a,block.b).join(' ')} fill="none" stroke="#38bdf8" strokeOpacity=".35" strokeWidth={18*u} strokeLinecap="round"/>}
+      {LINES.map(l=><polyline key={l+'c'} points={GEO.lines[l].map(p=>p[1]+','+p[2]).join(' ')} fill="none" stroke="#1e293b" strokeWidth={9*u} strokeLinejoin="round" strokeLinecap="round"/>)}
+      {LINES.map(l=><polyline key={l} points={GEO.lines[l].map(p=>p[1]+','+p[2]).join(' ')} fill="none" stroke="#8796ab" strokeWidth={3*u} strokeLinejoin="round" strokeLinecap="round"/>)}
+      {LINES.map(l=>GEO.lines[l].filter(p=>Number.isInteger(p[0]*2)).map(([k,x,y])=>{const isInt=Number.isInteger(k);const pt=kmPt(l,k);const a=pt?pt.a+Math.PI/2:0;const c=Math.cos(a),s=Math.sin(a);
+        const lab=every&&isInt&&k%every===0;return <g key={l+k}>
+          {isInt?<line x1={x-c*7*u} y1={y-s*7*u} x2={x+c*7*u} y2={y+s*7*u} stroke="#cbd5e1" strokeWidth={1.6*u}/>:(u<14&&<circle cx={x} cy={y} r={1.8*u} fill="#cbd5e1"/>)}
+          {lab&&<text x={x+c*16*u} y={y+s*16*u+4*u} textAnchor="middle" fontSize={11*u} fill="#7c8aa0" className="mono">{k%10===0||every>=10?`${l} ${k}`:k}</text>}
+        </g>}))}
+      {tsrs.map(t=>{const pts=segPts(t.line,t.from,t.to);if(pts.length<1)return null;const m=kmPt(t.line,(+t.from+ +t.to)/2);
+        return <g key={t.id}><polyline points={pts.join(' ')} fill="none" stroke="#f97316" strokeWidth={8*u} strokeLinecap="butt"/>
+          {m&&<g transform={`translate(${m.x+Math.cos(m.a+Math.PI/2)*20*u},${m.y+Math.sin(m.a+Math.PI/2)*20*u})`}><circle r={12*u} fill="#fff" stroke="#dc2626" strokeWidth={3*u}/><text y={4*u} textAnchor="middle" fontSize={11*u} fontWeight="700" fill="#111">{t.speed}</text></g>}</g>})}
+      {GEO.stations.map(s=>{const sel=selStation&&selStation.name===s.name;const major=MAJOR.includes(s.name);const show=showAll||(showMajor&&major)||sel;
+        return <g key={s.name}>{s.kind==='Station'?<circle cx={s.x} cy={s.y} r={(major?6:4.5)*u} fill="#0d1218" stroke={sel?'#38bdf8':'#f1f5f9'} strokeWidth={2*u}/>:
+          <rect x={s.x-4.5*u} y={s.y-4.5*u} width={9*u} height={9*u} fill="#0d1218" stroke={sel?'#38bdf8':'#a78bfa'} strokeWidth={2*u}/>}
+          {show&&<text x={s.x+9*u} y={s.y-7*u} fontSize={12.5*u} fontWeight="600" fill={s.kind==='Station'?'#e2e8f0':'#c4b5fd'} style={{paintOrder:'stroke',stroke:'#0d1218',strokeWidth:4*u}}>{s.name}</text>}</g>})}
+      {signals.map(sg=>{const p=kmPt(sg.line,sg.km);if(!p)return null;const side=sg.dir==='inc'?1:-1;const a=p.a+Math.PI/2*side;const x=p.x+Math.cos(a)*12*u,y=p.y+Math.sin(a)*12*u;
+        return <g key={sg.id}><line x1={p.x} y1={p.y} x2={x} y2={y} stroke="#94a3b8" strokeWidth={1.5*u}/><circle cx={x} cy={y} r={5*u} fill={sigCol[sg.type]||'#fff'} stroke="#020617" strokeWidth={1.5*u}/>
+          {u<30&&<text x={x+7*u} y={y+4*u} fontSize={11*u} className="mono" fill="#bfdbfe" style={{paintOrder:'stroke',stroke:'#0d1218',strokeWidth:3*u}}>{sg.number}</text>}</g>})}
+      {gps&&<g><circle cx={gps.x} cy={gps.y} r={Math.max(gps.acc,6*u)} fill="#3b82f6" opacity=".15"/><circle cx={gps.x} cy={gps.y} r={7*u} fill="#3b82f6" stroke="#fff" strokeWidth={2.5*u}/></g>}
+      {pinPt&&<g transform={`translate(${pinPt.x},${pinPt.y})`}><circle r={16*u} fill="#ef4444" opacity=".25"/><circle r={7*u} fill="#ef4444" stroke="#fff" strokeWidth={2.5*u}/>
+        <g transform={`translate(${12*u},${-30*u})`}><rect width={128*u} height={22*u} rx={4*u} fill="#020617" stroke="#ef4444" strokeWidth={1.5*u}/><text x={64*u} y={15*u} textAnchor="middle" fontSize={12*u} fontWeight="700" className="mono" fill="#fff">{pin.line} {fmtKm(pin.km)}</text></g></g>}
+    </svg>
+    {cross&&<div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none text-purple-300"><svg width="40" height="40" viewBox="0 0 40 40"><path d="M20 2v14M20 24v14M2 20h14M24 20h14" stroke="currentColor" strokeWidth="2.5"/></svg></div>}
+    <div className="absolute top-3 right-3 flex flex-col gap-1" onPointerDown={e=>e.stopPropagation()}>
+      {[['plus',()=>zoomAt(1/1.5),'Zoom in'],['minus',()=>zoomAt(1.5),'Zoom out'],['max',()=>setVb(BB),'Whole network']].map(([i,f,t])=>
+        <button key={i} onClick={f} aria-label={t} title={t} className="w-11 h-11 grid place-items-center rounded-md bg-slate-900/90 border border-slate-700 text-slate-200"><Icon n={i}/></button>)}
+    </div>
+    <div className="absolute bottom-2 left-2 right-2 sm:right-auto text-[11px] text-slate-400 bg-slate-950/85 rounded px-2 py-1 pointer-events-none">Tap the track for its km · pinch or scroll to zoom · ticks = km posts</div>
+  </div>;
+}
+
+function LocationCard({line,km,signals,tsrs,title}){
+  const d=describe(line,km,signals,tsrs);
+  return <div className="rounded-lg border border-slate-700 bg-slate-900/60 p-3 grid gap-2 text-sm">
+    <div className="flex items-baseline justify-between gap-2 flex-wrap"><div className="text-xs text-slate-400">{title||'Location'}</div><div className="text-xs text-slate-500">{LINE_NAMES[line]}</div></div>
+    <div className="mono text-2xl font-semibold text-white">{line} {fmtKm(km)} km</div>
+    <div className="text-slate-300">{Math.round(d.past)} m past the <b>{d.post} km</b> post · {1000-Math.round(d.past)} m before {d.post+1} km</div>
+    <div className="grid grid-cols-2 gap-2">
+      <div className="rounded-md bg-slate-950 p-2"><div className="text-xs text-slate-500">Station, lower km</div>{d.below?<><div className="font-semibold">{d.below.name}</div><div className="text-xs text-slate-400 mono">{fmtKm(d.below.km)} · {fmtM((km-d.below.km)*1000)} away</div></>:<div className="text-slate-500">—</div>}</div>
+      <div className="rounded-md bg-slate-950 p-2"><div className="text-xs text-slate-500">Station, higher km</div>{d.above?<><div className="font-semibold">{d.above.name}</div><div className="text-xs text-slate-400 mono">{fmtKm(d.above.km)} · {fmtM((d.above.km-km)*1000)} away</div></>:<div className="text-slate-500">—</div>}</div>
+    </div>
+    {(d.sb||d.sa)&&<div className="text-slate-300">Signals: {d.sb?<>{d.sb.number} at {fmtKm(d.sb.km)} ({fmtM((km-d.sb.km)*1000)} back)</>:'—'} · {d.sa?<>{d.sa.number} at {fmtKm(d.sa.km)} ({fmtM((d.sa.km-km)*1000)} ahead)</>:'—'}</div>}
+    {d.tsr.map(t=><div key={t.id} className="rounded-md border border-orange-500/50 bg-orange-500/10 text-orange-200 px-2 py-1.5">Inside speed restriction: <b>{t.speed} km/h</b> {fmtKm(t.from)}–{fmtKm(t.to)} {t.ref&&`· ${t.ref}`}</div>)}
+  </div>;
+}
+
+/* ---------- Km Locator tab ---------- */
+function KmTab({net,signals,tsrs,setTsrs,pin,setPin,platforms,setPlatforms}){
+  const [q,setQ]=useState({line:'NIMT',km:''});const [err,setErr]=useState('');const [focus,setFocus]=useState(null);const [selSt,setSelSt]=useState(null);
+  const [t,setT]=useState({line:'NIMT',from:'',to:'',speed:'',ref:'',until:''});const [search,setSearch]=useState('');const [newPl,setNewPl]=useState('');
+  const go=(line,km,span=2500)=>{const p=kmPt(line,km);if(p)setFocus({x:p.x,y:p.y,span,n:Date.now()})};
+  const locate=e=>{e&&e.preventDefault();const km=parseKm(q.km);const [a,b]=lineRange(q.line);
+    if(km==null)return setErr('Enter a km, e.g. 640.350 or 640+350');if(km<a||km>b)return setErr(`${q.line} data here covers ${a}–${b} km`);
+    setErr('');setPin({line:q.line,km});go(q.line,km);setSelSt(null)};
+  const addTsr=e=>{e.preventDefault();const f=parseKm(t.from),to=parseKm(t.to||t.from);const [a,b]=lineRange(t.line);
+    if(f==null||to==null||!t.speed)return setErr('Speed restriction needs a start km, end km and speed');
+    if(Math.min(f,to)<a||Math.max(f,to)>b)return setErr(`${t.line} data here covers ${a}–${b} km`);
+    const n={id:'T'+Date.now().toString(36),line:t.line,from:Math.min(f,to),to:Math.max(f,to),speed:t.speed,ref:t.ref,until:t.until};setTsrs(x=>[...x,n]);setErr('');
+    setPin({line:n.line,km:n.from});go(n.line,(n.from+n.to)/2,Math.max(1500,(n.to-n.from)*4000));setT({...t,from:'',to:'',speed:'',ref:''})};
+  const today=new Date().toISOString().slice(0,10);
+  const stList=GEO.stations.filter(s=>s.name.toLowerCase().includes(search.toLowerCase())).sort((a,b)=>a.line===b.line?a.km-b.km:LINES.indexOf(a.line)-LINES.indexOf(b.line));
+  const pickStation=s=>{setSelSt(s);setFocus({x:s.x,y:s.y,span:2500,n:Date.now()});setPin({line:s.line,km:s.km})};
+  const resFor=s=>s&&RESTRICT_MAP[s.name]?net.restrictions.filter(r=>r.node===RESTRICT_MAP[s.name]):[];
+  const pls=selSt?(platforms[selSt.name]||[]):[];
+  const sortedT=[...tsrs].sort((a,b)=>a.line===b.line?a.from-b.from:a.line.localeCompare(b.line));
+  return <main className="flex-1 grid lg:grid-cols-[380px_minmax(0,1fr)] lg:h-[calc(100vh-101px)]">
+    <aside className="order-2 lg:order-1 lg:overflow-y-auto border-r border-slate-800 bg-[#0a0e13] p-4 grid gap-5 content-start">
+      <form onSubmit={locate} className="grid gap-2">
+        <h2 className="font-semibold flex items-center gap-2"><Icon n="pin" className="text-slate-400"/>Find a km location</h2>
+        <div className="grid grid-cols-[110px_minmax(0,1fr)_auto] gap-2">
+          <select className={inp} value={q.line} onChange={e=>setQ({...q,line:e.target.value})} aria-label="Line">{LINES.map(l=><option key={l}>{l}</option>)}</select>
+          <input className={inp+' mono'} inputMode="decimal" placeholder="640.350" value={q.km} onChange={e=>setQ({...q,km:e.target.value})} aria-label="Km"/>
+          <button className={`${btn} bg-sky-500 text-sky-950 px-4`}>Go</button>
+        </div>
+        <div className="text-xs text-slate-500">{LINE_NAMES[q.line]} · data covers {lineRange(q.line).join('–')} km · 3 decimals = metres</div>
+        {err&&<div className="text-sm text-red-300">{err}</div>}
+      </form>
+      {pin&&<LocationCard line={pin.line} km={pin.km} signals={signals} tsrs={tsrs} title="Pinned location"/>}
+      {selSt&&<div className="rounded-lg border border-sky-500/40 bg-sky-500/5 p-3 grid gap-2 text-sm">
+        <div className="flex justify-between gap-2"><div><div className="text-lg font-semibold">{selSt.name}</div><div className="text-slate-400 mono text-xs">{selSt.line} {fmtKm(selSt.km)} km · {selSt.kind}{selSt.approx?' · approximate position':''}</div></div>
+          <button onClick={()=>setSelSt(null)} className="w-10 h-10 grid place-items-center text-slate-400" aria-label="Close"><Icon n="x"/></button></div>
+        {resFor(selSt).map(r=><div key={r.id} className="rounded-md border border-red-500/50 bg-red-500/10 text-red-200 px-2 py-1.5"><b>{r.platform}:</b> {r.noUnattended&&'no unattended vehicles. '}{r.etcs&&'ETCS must be serviceable.'}</div>)}
+        <div className="text-xs text-slate-400 mt-1">Platforms</div>
+        {pls.length===0&&resFor(selSt).length===0&&<div className="text-slate-500">No platforms recorded yet.</div>}
+        <ul className="grid gap-1">{pls.map((p,i)=><li key={i} className="flex items-center justify-between bg-slate-950 rounded px-2 min-h-[40px]"><span>{p}</span>
+          <button aria-label={'Remove '+p} onClick={()=>setPlatforms(x=>({...x,[selSt.name]:pls.filter((_,j)=>j!==i)}))} className="w-9 h-9 grid place-items-center text-red-300"><Icon n="trash"/></button></li>)}</ul>
+        <form className="flex gap-2" onSubmit={e=>{e.preventDefault();if(!newPl.trim())return;setPlatforms(x=>({...x,[selSt.name]:[...pls,newPl.trim()]}));setNewPl('')}}>
+          <input className={inp} placeholder="e.g. Platform 2 (Up Main)" value={newPl} onChange={e=>setNewPl(e.target.value)}/><button className={`${btn} bg-slate-700`}><Icon n="plus"/></button></form>
+      </div>}
+      <form onSubmit={addTsr} className="grid gap-2">
+        <h2 className="font-semibold flex items-center gap-2"><Icon n="alert" className="text-orange-400"/>Speed restrictions</h2>
+        <div className="grid grid-cols-[110px_minmax(0,1fr)_minmax(0,1fr)] gap-2">
+          <select className={inp} value={t.line} onChange={e=>setT({...t,line:e.target.value})} aria-label="TSR line">{LINES.map(l=><option key={l}>{l}</option>)}</select>
+          <input className={inp+' mono'} inputMode="decimal" placeholder="From km" value={t.from} onChange={e=>setT({...t,from:e.target.value})}/>
+          <input className={inp+' mono'} inputMode="decimal" placeholder="To km" value={t.to} onChange={e=>setT({...t,to:e.target.value})}/>
+        </div>
+        <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-2">
+          <input className={inp+' mono'} inputMode="numeric" placeholder="km/h" value={t.speed} onChange={e=>setT({...t,speed:e.target.value})}/>
+          <input className={inp} placeholder="Reference / reason" value={t.ref} onChange={e=>setT({...t,ref:e.target.value})}/>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-center"><label className="text-xs text-slate-400">Valid until<input type="date" className={inp} value={t.until} onChange={e=>setT({...t,until:e.target.value})}/></label>
+          <button className={`${btn} bg-orange-500 text-orange-950 self-end`}><Icon n="plus"/>Add</button></div>
+        {pin&&<button type="button" onClick={()=>setT({...t,line:pin.line,from:fmtKm(pin.km)})} className="text-xs text-sky-300 text-left min-h-[32px]">Use pinned {pin.line} {fmtKm(pin.km)} as start</button>}
+        <ul className="grid gap-1.5 mt-1">{sortedT.length===0&&<li className="text-sm text-slate-500">None entered. Add each restriction from your notice — it's drawn on the map in orange.</li>}
+          {sortedT.map(x=>{const old=x.until&&x.until<today;return <li key={x.id} className={`rounded-md border px-2 py-1.5 flex items-center gap-2 ${old?'border-slate-700 opacity-60':'border-orange-500/40 bg-orange-500/5'}`}>
+            <span className="w-10 h-10 shrink-0 grid place-items-center rounded-full bg-white text-black font-bold text-sm ring-2 ring-red-600">{x.speed}</span>
+            <button onClick={()=>{setPin({line:x.line,km:x.from});go(x.line,(x.from+x.to)/2,Math.max(1500,(x.to-x.from)*4000))}} className="flex-1 text-left min-h-[40px]">
+              <div className="mono text-sm">{x.line} {fmtKm(x.from)}–{fmtKm(x.to)}</div><div className="text-xs text-slate-400">{fmtM((x.to-x.from)*1000)} long{x.ref&&` · ${x.ref}`}{x.until&&` · until ${x.until}${old?' (expired)':''}`}</div></button>
+            <button onClick={()=>setTsrs(a=>a.filter(y=>y.id!==x.id))} aria-label="Delete restriction" className="w-10 h-10 grid place-items-center text-red-300"><Icon n="trash"/></button></li>})}</ul>
+      </form>
+      <div className="grid gap-2">
+        <h2 className="font-semibold">Stations & locations ({GEO.stations.length})</h2>
+        <input className={inp} placeholder="Search stations" value={search} onChange={e=>setSearch(e.target.value)}/>
+        <ul className="grid max-h-[340px] overflow-y-auto rounded-md border border-slate-800 divide-y divide-slate-800">{stList.map(s=><li key={s.name}>
+          <button onClick={()=>pickStation(s)} className="w-full flex justify-between items-center gap-2 px-3 min-h-[44px] text-left hover:bg-slate-900">
+            <span className={s.kind==='Station'?'text-slate-100':'text-violet-300'}>{s.name}{(platforms[s.name]||[]).length>0&&<span className="text-xs text-slate-500"> · {(platforms[s.name]||[]).length} plat</span>}</span><span className="mono text-xs text-slate-400 shrink-0">{s.line} {fmtKm(s.km)}</span></button></li>)}</ul>
+        <p className="text-xs text-slate-500">Km posts and locations: KiwiRail open data (km posts every 0.5 km). Station km values are projected onto the line from KiwiRail location points, so treat them as ±50 m. CRL stations are placed approximately.</p>
+      </div>
+    </aside>
+    <section className="order-1 lg:order-2 relative h-[58vh] min-h-[380px] lg:h-auto border-b border-slate-800">
+      <GeoMap signals={signals} tsrs={tsrs} pin={pin} setPin={p=>{setPin(p);setSelSt(null)}} focus={focus} onStation={pickStation} selStation={selSt} onSignal={s=>setPin({line:s.line,km:s.km})}/>
+    </section>
+  </main>;
+}
+
+/* ---------- SWA1 / block section tab ---------- */
+const SIG_TYPES={departure:'Departure (blue Depart board)',absolute:'Absolute (stop and stay)',permissive:'Permissive (stop and proceed)'};
+const AUTH={
+  departure:{need:'SWA1 form issued by Train Control',text:'A departure signal (blue Depart sign on the number plate) at Stop may only be passed once Train Control has issued an SWA1 (Auckland, ASR).',sev:'red'},
+  absolute:{need:'Verbal authority from Train Control',text:'An absolute (stop and stay) signal at Stop may only be passed with verbal authorisation from Train Control.',sev:'red'},
+  permissive:{need:'Stop and proceed',text:'Public summaries describe stopping for 10 seconds, then proceeding at a speed that allows stopping within half the distance ahead that is clear. Confirm against your rule book.',sev:'amber'},
+};
+const RULE_TAGS=['SWA1','Absolute','Permissive','TSR','General'];
+const SEED_RULES=[
+  {id:'r1',tag:'SWA1',text:'Stop at the signal and contact Train Control'},
+  {id:'r2',tag:'SWA1',text:'Write the SWA1 details on the form exactly as issued'},
+  {id:'r3',tag:'SWA1',text:'Repeat the authority back to Train Control and confirm it is correct'},
+  {id:'r4',tag:'SWA1',text:'Identify the limit of the authority before moving'},
+  {id:'r5',tag:'TSR',text:'Observe every speed restriction in the section'},
+];
+const SEED_SIGS=[{id:'S1504',number:'1504',loc:'WSF (Westfield)',line:'NAL',km:0.05,dir:'inc',type:'departure',unverified:true}];
+
+function SwaTab({net,signals,setSignals,tsrs,pin,rules,setRules,log,setLog,pos,setPos}){
+  const [sf,setSf]=useState({number:'',loc:'',line:'NIMT',km:'',dir:'inc',type:'departure',edit:null});
+  const [rf,setRf]=useState({tag:'SWA1',text:''});const [ck,setCk]=useState({});const [msg,setMsg]=useState('');
+  const blank={no:'',train:'',controller:'',time:'',limit:'',conditions:''};const [form,setForm]=useState(blank);
+  const flash=m=>{setMsg(m);setTimeout(()=>setMsg(''),3000)};
+  const km=pos.km,ds=pos.dir==='inc'?1:-1;const [lo,hi]=lineRange(pos.line);
+  const sigs=signals.filter(s=>s.line===pos.line&&s.dir===pos.dir);
+  const at=pos.sigId?signals.find(s=>s.id===pos.sigId):null;
+  const behind=sigs.filter(s=>(s.km-km)*ds<=0.0005).sort((a,b)=>(b.km-a.km)*ds)[0];
+  const ahead=sigs.filter(s=>(s.km-km)*ds>0.0005).sort((a,b)=>(a.km-b.km)*ds)[0];
+  const startSig=at||behind;const start=startSig?startSig.km:km;
+  const end=ahead?ahead.km:Math.max(lo,Math.min(hi,km+ds*5));
+  const L=Math.abs(end-start)*1000||1,done=Math.abs(km-start)*1000,rem=Math.abs(end-km)*1000;
+  const inRange=k=>k>=Math.min(start,end)-1e-9&&k<=Math.max(start,end)+1e-9;
+  const pct=k=>Math.max(0,Math.min(100,(k-start)/(end-start||1)*100));
+  const sts=stationsOn(pos.line).filter(s=>inRange(s.km)).sort((a,b)=>(a.km-b.km)*ds);
+  const ts=tsrs.filter(t=>t.line===pos.line&&t.to>=Math.min(start,end)&&t.from<=Math.max(start,end));
+  const posts=[];for(let k=Math.ceil(Math.min(start,end));k<=Math.floor(Math.max(start,end));k++)posts.push(k);
+  const restr=sts.filter(s=>RESTRICT_MAP[s.name]).flatMap(s=>net.restrictions.filter(r=>r.node===RESTRICT_MAP[s.name]).map(r=>({...r,st:s.name})));
+  const auth=startSig&&AUTH[startSig.type];const tagFor={departure:'SWA1',absolute:'Absolute',permissive:'Permissive'};
+  const checklist=[...(startSig?rules.filter(r=>r.tag===tagFor[startSig.type]):[]).map(r=>({id:r.id,text:r.text,sev:'info'})),
+    ...(ts.length?rules.filter(r=>r.tag==='TSR').map(r=>({id:r.id,text:r.text,sev:'info'})):[]),
+    ...ts.map(t=>({id:'t'+t.id,text:`Speed restriction ${t.speed} km/h, ${t.line} ${fmtKm(t.from)}–${fmtKm(t.to)}${t.ref?' ('+t.ref+')':''} — ${fmtM(Math.max(0,(ds>0?t.from-km:km-t.to))*1000)} ahead`,sev:'amber'})),
+    ...restr.map(r=>({id:'x'+r.id,text:`${r.st} ${r.platform}: ${r.noUnattended?'do not leave vehicle unattended; ':''}${r.etcs?'ETCS must be serviceable':''}`,sev:'red'})),
+    ...(ahead?[{id:'lim',text:`Authority limit: signal ${ahead.number} at ${pos.line} ${fmtKm(ahead.km)} (${fmtM(rem)} ahead)`,sev:'info'}]:[]),
+    ...rules.filter(r=>r.tag==='General').map(r=>({id:r.id,text:r.text,sev:'info'}))];
+  const ckKey=JSON.stringify([pos,startSig&&startSig.id]);useEffect(()=>setCk({}),[ckKey]);
+  const setAtSignal=s=>setPos({line:s.line,km:s.km,dir:s.dir,sigId:s.id});
+  const saveSig=e=>{e.preventDefault();const k=parseKm(sf.km);const [a,b]=lineRange(sf.line);if(!sf.number.trim()||k==null)return flash('Signal needs a number and km');if(k<a||k>b)return flash(`${sf.line} covers ${a}–${b} km`);
+    const s={id:sf.edit||'S'+Date.now().toString(36),number:sf.number.trim(),loc:sf.loc.trim(),line:sf.line,km:k,dir:sf.dir,type:sf.type};
+    setSignals(x=>sf.edit?x.map(y=>y.id===sf.edit?s:y):[...x,s]);setSf({...sf,number:'',loc:'',km:'',edit:null});flash('Signal saved')};
+  const record=()=>{const r={...form,id:Date.now(),signal:startSig?startSig.number:'',line:pos.line,km:fmtKm(km),dir:dirHint(pos.line,pos.dir),saved:new Date().toLocaleString('en-NZ')};setLog(x=>[r,...x]);setForm(blank);flash('Saved to authority log')};
+  const asText=r=>`SWA1 ${r.no||'—'} | Train ${r.train||'—'} | TC ${r.controller||'—'} | Issued ${r.time||'—'} | At signal ${r.signal||'—'} (${r.line} ${r.km}, ${r.dir}) | Limit: ${r.limit||'—'} | Conditions: ${r.conditions||'—'}`;
+  const copy=async t=>{try{await navigator.clipboard.writeText(t);flash('Copied')}catch(e){flash('Copy blocked — select and copy manually')}};
+  const sorted=[...signals].sort((a,b)=>a.line===b.line?a.km-b.km:a.line.localeCompare(b.line));
+  return <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 grid gap-5">
+    <div><h1 className="text-3xl font-bold leading-tight">SWA1 & block section</h1><p className="text-slate-400 mt-1">Stand at a signal, see exactly where you are in the section, what authority you need, and what's ahead.</p></div>
+    {msg&&<div className="rounded-md border border-sky-500/40 bg-sky-500/10 text-sky-200 px-4 py-2 text-sm" role="status">{msg}</div>}
+    <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-3">
+      <h2 className="font-semibold">Where am I</h2>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
+        <label className="text-xs text-slate-400">At signal<select className={inp} value={pos.sigId||''} onChange={e=>{const s=signals.find(x=>x.id===e.target.value);if(s)setAtSignal(s);else setPos({...pos,sigId:null})}}>
+          <option value="">Not at a signal / free position</option>{sorted.map(s=><option key={s.id} value={s.id}>{s.number} · {s.loc||s.line} ({s.line} {fmtKm(s.km)})</option>)}</select></label>
+        <label className="text-xs text-slate-400">Line<select className={inp} value={pos.line} onChange={e=>setPos({...pos,line:e.target.value,km:lineRange(e.target.value)[0],sigId:null})}>{LINES.map(l=><option key={l} value={l}>{l} — {LINE_NAMES[l]}</option>)}</select></label>
+        <label className="text-xs text-slate-400">Km<input className={inp+' mono'} inputMode="decimal" defaultValue={fmtKm(km)} key={pos.line+km} onBlur={e=>{const k=parseKm(e.target.value);if(k!=null&&k>=lo&&k<=hi)setPos({...pos,km:k,sigId:null})}}/></label>
+        <label className="text-xs text-slate-400">Direction of travel<select className={inp} value={pos.dir} onChange={e=>setPos({...pos,dir:e.target.value,sigId:null})}>
+          <option value="inc">Increasing km — {dirHint(pos.line,'inc')}</option><option value="dec">Decreasing km — {dirHint(pos.line,'dec')}</option></select></label>
+      </div>
+      {pin&&<button onClick={()=>setPos({...pos,line:pin.line,km:pin.km,sigId:null})} className="text-sm text-sky-300 text-left min-h-[36px]">Use map pin: {pin.line} {fmtKm(pin.km)}</button>}
+    </section>
+
+    <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 className="font-semibold">Block section</h2>
+        <div className="text-sm text-slate-400">{startSig?`Signal ${startSig.number}`:'Your position'} → {ahead?`signal ${ahead.number}`:'no signal ahead in your register'}</div></div>
+      <div className="grid grid-cols-3 gap-2 text-center">
+        {[['Section length',fmtM(L)],['Behind you',fmtM(done)],['To the limit',fmtM(rem)]].map(([a,b])=><div key={a} className="rounded-lg bg-slate-950 p-3"><div className="text-xs text-slate-400">{a}</div><div className="mono text-xl sm:text-2xl font-semibold">{b}</div></div>)}
+      </div>
+      <div className="relative h-36 mx-3" aria-label="Block section strip diagram">
+        <div className="absolute left-0 right-0 top-[66px] h-2 rounded bg-slate-700"/>
+        <div className="absolute top-[66px] h-2 rounded bg-sky-500/70" style={{left:0,width:pct(km)+'%'}}/>
+        {ts.map(t=>{const a=pct(Math.max(Math.min(t.from,t.to),Math.min(start,end))),b=pct(Math.min(Math.max(t.from,t.to),Math.max(start,end)));const l=Math.min(a,b),w=Math.max(1,Math.abs(b-a));
+          return <div key={t.id} className="absolute top-[62px] h-4 bg-orange-500 rounded-sm" style={{left:l+'%',width:w+'%'}} title={`${t.speed} km/h`}><span className="absolute -top-6 left-1/2 -translate-x-1/2 text-xs font-bold bg-white text-black rounded-full px-1.5 ring-2 ring-red-600">{t.speed}</span></div>})}
+        {posts.map(k=><div key={k} className="absolute top-[78px] -translate-x-1/2 text-[11px] mono text-slate-500" style={{left:pct(k)+'%'}}><div className="w-px h-2 bg-slate-500 mx-auto"/>{k}</div>)}
+        {sts.map((s,i)=><div key={s.name} className="absolute -translate-x-1/2 text-center" style={{left:pct(s.km)+'%',top:i%2?96:30}}>
+          {i%2?<><div className="w-2.5 h-2.5 rounded-full bg-white mx-auto -mt-[34px] mb-6"/><div className="text-xs text-slate-200 whitespace-nowrap">{s.name}</div></>:<><div className="text-xs text-slate-200 whitespace-nowrap">{s.name}</div><div className="w-2.5 h-2.5 rounded-full bg-white mx-auto mt-[17px]"/></>}</div>)}
+        <div className="absolute top-[50px] -translate-x-1/2 flex flex-col items-center" style={{left:pct(km)+'%'}}><div className="text-sky-300"><Icon n="train" size={22}/></div></div>
+        <div className="absolute -left-3 top-[58px] text-[11px] text-blue-300 mono">{startSig?startSig.number:'●'}</div>
+        <div className="absolute -right-3 top-[58px] text-[11px] text-blue-300 mono">{ahead?ahead.number:'…'}</div>
+      </div>
+      <LocationCard line={pos.line} km={km} signals={signals} tsrs={tsrs} title="You are here"/>
+      {!ahead&&<p className="text-sm text-amber-300">The end of this section isn't defined — add the next signal ahead (same line, same direction) in the signal register below. Showing the next 5 km meanwhile.</p>}
+    </section>
+
+    <div className="grid lg:grid-cols-2 gap-5">
+      <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-3 content-start">
+        <h2 className="font-semibold flex items-center gap-2"><Icon n="shield" className="text-slate-400"/>Authority required</h2>
+        {auth?<div className={`rounded-lg p-3 ${auth.sev==='red'?'bg-red-600/15 border border-red-500/50':'bg-amber-400/10 border border-amber-400/50'}`}>
+          <div className="text-xs text-slate-300">If signal {startSig.number} ({SIG_TYPES[startSig.type]}) is at Stop</div>
+          <div className={`text-xl font-bold ${auth.sev==='red'?'text-red-200':'text-amber-200'}`}>{auth.need}</div><div className="text-sm text-slate-300 mt-1">{auth.text}</div></div>:
+          <p className="text-sm text-slate-400">Pick the signal you're standing at to see the authority it needs.</p>}
+        <h3 className="text-sm font-semibold mt-1">Checklist for this section</h3>
+        <ul className="grid gap-1">{checklist.length===0&&<li className="text-sm text-slate-500">Nothing yet.</li>}{checklist.map(c=><li key={c.id}><label className="flex gap-3 items-start min-h-[40px] py-1.5 px-2 rounded-md hover:bg-slate-900 cursor-pointer">
+          <input type="checkbox" className="w-5 h-5 mt-0.5 accent-emerald-500 shrink-0" checked={!!ck[c.id]} onChange={e=>setCk({...ck,[c.id]:e.target.checked})}/>
+          <span className={`text-sm ${ck[c.id]?'line-through text-slate-500':c.sev==='red'?'text-red-200':c.sev==='amber'?'text-orange-200':'text-slate-200'}`}>{c.text}</span></label></li>)}</ul>
+        <p className="text-xs text-slate-500">Authority types follow public summaries of ASR. The checklist comes from your own rules below — keep them in your rule book / LNI wording.</p>
+      </section>
+
+      <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4 grid gap-2 content-start">
+        <h2 className="font-semibold">SWA1 record</h2>
+        <div className="grid grid-cols-2 gap-2">
+          <input className={inp+' mono'} placeholder="SWA1 no." value={form.no} onChange={e=>setForm({...form,no:e.target.value})}/>
+          <input className={inp} placeholder="Train / run no." value={form.train} onChange={e=>setForm({...form,train:e.target.value})}/>
+          <input className={inp} placeholder="Train Controller" value={form.controller} onChange={e=>setForm({...form,controller:e.target.value})}/>
+          <div className="flex gap-1"><input className={inp+' mono'} placeholder="Time" value={form.time} onChange={e=>setForm({...form,time:e.target.value})}/>
+            <button className={`${btn} bg-slate-700 shrink-0`} onClick={()=>setForm({...form,time:new Date().toLocaleTimeString('en-NZ',{hour:'2-digit',minute:'2-digit',hour12:false})})}>Now</button></div>
+        </div>
+        <input className={inp} placeholder={ahead?`Limit, e.g. signal ${ahead.number}`:'Limit of authority'} value={form.limit} onChange={e=>setForm({...form,limit:e.target.value})}/>
+        <textarea className={inp} rows={2} placeholder="Conditions / instructions given" value={form.conditions} onChange={e=>setForm({...form,conditions:e.target.value})}/>
+        <div className="text-xs text-slate-400">At signal {startSig?startSig.number:'—'} · {pos.line} {fmtKm(km)} · {dirHint(pos.line,pos.dir)}</div>
+        <button onClick={record} className={`${btn} bg-sky-500 text-sky-950`}>Save to authority log</button>
+        {log.length>0&&<div className="mt-2 grid gap-1.5"><div className="text-xs text-slate-400">Authority log ({log.length})</div>
+          {log.slice(0,8).map(r=><div key={r.id} className="rounded-md bg-slate-950 p-2 text-xs text-slate-300 flex gap-2 items-start"><span className="flex-1">{r.saved} — {asText(r)}</span>
+            <button onClick={()=>copy(asText(r))} aria-label="Copy" className="w-9 h-9 grid place-items-center text-slate-400 shrink-0"><Icon n="copy"/></button>
+            <button onClick={()=>setLog(x=>x.filter(y=>y.id!==r.id))} aria-label="Delete" className="w-9 h-9 grid place-items-center text-red-300 shrink-0"><Icon n="trash"/></button></div>)}</div>}
+      </section>
+    </div>
+
+    <details className="rounded-xl border border-slate-800 bg-slate-900/40" open={signals.length<3}>
+      <summary className="cursor-pointer p-4 font-semibold">Signal register ({signals.length}) — defines your block sections</summary>
+      <div className="px-4 pb-4 grid gap-3">
+        <p className="text-sm text-slate-400">Signal positions aren't in KiwiRail's public data. Add each signal's number, km and the direction it faces (from your signal diagrams); the block section is from one signal to the next one facing the same way.</p>
+        <form onSubmit={saveSig} className="grid sm:grid-cols-2 lg:grid-cols-6 gap-2">
+          <input className={inp+' mono'} placeholder="Signal no." value={sf.number} onChange={e=>setSf({...sf,number:e.target.value})}/>
+          <input className={inp} placeholder="Location label" value={sf.loc} onChange={e=>setSf({...sf,loc:e.target.value})}/>
+          <select className={inp} value={sf.line} onChange={e=>setSf({...sf,line:e.target.value})}>{LINES.map(l=><option key={l}>{l}</option>)}</select>
+          <input className={inp+' mono'} inputMode="decimal" placeholder="Km" value={sf.km} onChange={e=>setSf({...sf,km:e.target.value})}/>
+          <select className={inp} value={sf.dir} onChange={e=>setSf({...sf,dir:e.target.value})}><option value="inc">Faces increasing km</option><option value="dec">Faces decreasing km</option></select>
+          <select className={inp} value={sf.type} onChange={e=>setSf({...sf,type:e.target.value})}>{Object.entries(SIG_TYPES).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+          <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap gap-2">
+            <button className={`${btn} bg-sky-500 text-sky-950`}><Icon n="plus"/>{sf.edit?'Update signal':'Add signal'}</button>
+            {pin&&<button type="button" onClick={()=>setSf({...sf,line:pin.line,km:fmtKm(pin.km)})} className={`${btn} bg-slate-800`}>Use map pin {pin.line} {fmtKm(pin.km)}</button>}
+            {sf.edit&&<button type="button" onClick={()=>setSf({...sf,number:'',loc:'',km:'',edit:null})} className={`${btn} bg-slate-800`}>Cancel edit</button>}
+          </div>
+        </form>
+        <ul className="divide-y divide-slate-800 rounded-md border border-slate-800">{sorted.map(s=><li key={s.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+          <button onClick={()=>setAtSignal(s)} className="flex-1 text-left min-h-[40px]"><span className="mono font-semibold">{s.number}</span> {s.loc&&<span className="text-slate-300">{s.loc}</span>}
+            <div className="text-xs text-slate-400 mono">{s.line} {fmtKm(s.km)} · faces {s.dir==='inc'?'increasing':'decreasing'} km · {s.type}{s.unverified&&<span className="text-amber-300"> · km not verified — edit</span>}</div></button>
+          <button onClick={()=>setSf({number:s.number,loc:s.loc||'',line:s.line,km:fmtKm(s.km),dir:s.dir,type:s.type,edit:s.id})} className={`${btn} bg-slate-800 text-xs`}>Edit</button>
+          <button onClick={()=>setSignals(x=>x.filter(y=>y.id!==s.id))} aria-label="Delete signal" className="w-10 h-10 grid place-items-center text-red-300"><Icon n="trash"/></button></li>)}</ul>
+      </div>
+    </details>
+
+    <details className="rounded-xl border border-slate-800 bg-slate-900/40">
+      <summary className="cursor-pointer p-4 font-semibold">My rules & procedures ({rules.length})</summary>
+      <div className="px-4 pb-4 grid gap-3">
+        <p className="text-sm text-slate-400">These feed the checklist above. The starter items are generic — replace them with your rule book and AOR local instruction wording.</p>
+        <form className="grid sm:grid-cols-[140px_minmax(0,1fr)_auto] gap-2" onSubmit={e=>{e.preventDefault();if(!rf.text.trim())return;setRules(x=>[...x,{id:'r'+Date.now().toString(36),tag:rf.tag,text:rf.text.trim()}]);setRf({...rf,text:''})}}>
+          <select className={inp} value={rf.tag} onChange={e=>setRf({...rf,tag:e.target.value})}>{RULE_TAGS.map(t=><option key={t}>{t}</option>)}</select>
+          <input className={inp} placeholder="Rule or procedure step" value={rf.text} onChange={e=>setRf({...rf,text:e.target.value})}/>
+          <button className={`${btn} bg-sky-500 text-sky-950`}><Icon n="plus"/>Add</button></form>
+        {RULE_TAGS.map(tag=>{const rs=rules.filter(r=>r.tag===tag);return rs.length?<div key={tag}><div className="text-xs text-slate-400 mb-1">{tag}</div>
+          <ul className="grid gap-1">{rs.map(r=><li key={r.id} className="flex items-center gap-2 bg-slate-950 rounded px-2 min-h-[40px] text-sm"><span className="flex-1">{r.text}</span>
+            <button onClick={()=>setRules(x=>x.filter(y=>y.id!==r.id))} aria-label="Delete rule" className="w-9 h-9 grid place-items-center text-red-300"><Icon n="trash"/></button></li>)}</ul></div>:null})}
+      </div>
+    </details>
+  </main>;
+}
+
+/* ---------- Live GPS mode (MobileRoad-style) ---------- */
+const LAT0=-36.95,LON0=174.8,CX=Math.cos(LAT0*Math.PI/180)*111320,CY=110574;
+const toXY=(lat,lon)=>({x:(lon-LON0)*CX,y:-(lat-LAT0)*CY});
+const toLL=(x,y)=>({lat:LAT0-y/CY,lon:LON0+x/CX});
+function snapTrack(x,y,pref){let all=[];
+  for(const [line,p] of Object.entries(GEO.lines))for(let i=0;i<p.length-1;i++){const [k1,x1,y1]=p[i],[k2,x2,y2]=p[i+1];const dx=x2-x1,dy=y2-y1,d2=dx*dx+dy*dy;
+    const t=d2?Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/d2)):0;const qx=x1+t*dx,qy=y1+t*dy;const d=Math.hypot(x-qx,y-qy);
+    all.push({line,km:k1+t*(k2-k1),d,side:(dx*(y-qy)-dy*(x-qx))>=0?'right':'left'})}
+  all.sort((a,b)=>a.d-b.d);const best=all[0];
+  if(pref){const p=all.find(a=>a.line===pref);if(p&&p.d<best.d+25)return p}return best}
+function aheadInfo(line,km,dir,signals,tsrs){const ds=dir==='dec'?-1:1;const fwd=k=>(k-km)*ds;
+  const st=stationsOn(line).filter(s=>fwd(s.km)>0.01).sort((a,b)=>fwd(a.km)-fwd(b.km))[0];
+  const sg=signals.filter(s=>s.line===line&&s.dir===(dir||'inc')&&fwd(s.km)>0.005).sort((a,b)=>fwd(a.km)-fwd(b.km))[0];
+  const inT=tsrs.filter(t=>t.line===line&&km>=t.from&&km<=t.to);
+  const nT=tsrs.filter(t=>t.line===line&&!(km>=t.from&&km<=t.to)&&fwd(ds>0?t.from:t.to)>0).sort((a,b)=>fwd(ds>0?a.from:a.to)-fwd(ds>0?b.from:b.to))[0];
+  return{st,stD:st&&fwd(st.km)*1000,sg,sgD:sg&&fwd(sg.km)*1000,inT,nT,nTD:nT&&fwd(ds>0?nT.from:nT.to)*1000}}
+
+function LiveTab({signals,tsrs,setPin,go}){
+  const [running,setRunning]=useState(false);const [fix,setFix]=useState(null);const [err,setErr]=useState('');
+  const [mode,setMode]=useState('big');const [gpsOn,setGpsOn]=useState(true);const [centre,setCentre]=useState(null);
+  const [full,setFull]=useState(false);const [mirror,setMirror]=useState(false);const [now,setNow]=useState(Date.now());
+  const [sim,setSim]=useState({line:'NIMT',km:'645',speed:'60',dir:'inc'});const [simOn,setSimOn]=useState(false);
+  const [follow,setFollow]=useState(null);
+  const watch=useRef(null),simT=useRef(null),hist=useRef([]),lineRef=useRef(null),wake=useRef(null),simKm=useRef(0);
+  useEffect(()=>{const i=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(i)},[]);
+  const onFix=useCallback((lat,lon,acc,spd,t)=>{const {x,y}=toXY(lat,lon);const s=snapTrack(x,y,lineRef.current);lineRef.current=s.line;
+    const h=hist.current;h.push({km:s.km,line:s.line,t,x,y});while(h.length>6)h.shift();
+    const same=h.filter(q=>q.line===s.line);let dir=null;if(same.length>=2){const dk=same[same.length-1].km-same[0].km;if(Math.abs(dk)>0.004)dir=dk>0?'inc':'dec'}
+    let speed=spd!=null&&!isNaN(spd)&&spd>=0?spd*3.6:null;
+    if(speed==null&&h.length>=2){const a=h[h.length-2],b=h[h.length-1];const dt=(b.t-a.t)/1000;if(dt>0)speed=Math.hypot(b.x-a.x,b.y-a.y)/dt*3.6}
+    setFix(f=>({x,y,acc,t,speed,snap:s,dir:dir||(f&&f.snap.line===s.line?f.dir:null)}));
+    setFollow({x,y,n:t})},[]);
+  const keepAwake=async()=>{try{if(navigator.wakeLock)wake.current=await navigator.wakeLock.request('screen')}catch(e){}};
+  const start=()=>{setErr('');hist.current=[];
+    if(!('geolocation' in navigator))return setErr('This browser has no GPS access.');
+    try{watch.current=navigator.geolocation.watchPosition(p=>onFix(p.coords.latitude,p.coords.longitude,p.coords.accuracy,p.coords.speed,p.timestamp||Date.now()),
+      e=>{setErr(e.code===1?'Location is blocked here. Inside the Claude app the page cannot use GPS — open the standalone copy in Safari and allow location. Use Simulate to test meanwhile.':e.code===3?'Waiting for a GPS fix…':'GPS unavailable: '+e.message)},
+      {enableHighAccuracy:true,maximumAge:0,timeout:20000});setRunning(true);keepAwake()}catch(e){setErr('Location is blocked in this viewer. Use Simulate to test.')}};
+  const stop=()=>{if(watch.current!=null)try{navigator.geolocation.clearWatch(watch.current)}catch(e){}watch.current=null;clearInterval(simT.current);setSimOn(false);setRunning(false);try{wake.current&&wake.current.release()}catch(e){}};
+  const reset=()=>{stop();setFix(null);setErr('');hist.current=[];lineRef.current=null};
+  useEffect(()=>()=>stop(),[]);
+  const startSim=()=>{stop();const k0=parseKm(sim.km);const [a,b]=lineRange(sim.line);if(k0==null||k0<a||k0>b)return setErr(`Simulate: ${sim.line} covers ${a}–${b} km`);
+    setErr('');hist.current=[];lineRef.current=sim.line;simKm.current=k0;setSimOn(true);setRunning(true);
+    const tickSim=()=>{const v=(+sim.speed||0)/3.6;simKm.current+=(sim.dir==='inc'?1:-1)*v/1000;const [a2,b2]=lineRange(sim.line);
+      if(simKm.current<a2||simKm.current>b2){stop();return}const p=kmPt(sim.line,simKm.current);const n=p.a+Math.PI/2;
+      const ll=toLL(p.x+Math.cos(n)*3+(Math.random()-.5)*4,p.y+Math.sin(n)*3+(Math.random()-.5)*4);onFix(ll.lat,ll.lon,5+Math.random()*4,v,Date.now())};
+    tickSim();simT.current=setInterval(tickSim,1000)};
+  const mapFocus=useMemo(()=>follow&&gpsOn?{x:follow.x,y:follow.y,span:1800,keep:true,n:follow.n}:null,[follow,gpsOn]);
+  const age=fix?Math.max(0,Math.round((now-fix.t)/1000)):null;
+  const q=!fix?'none':(age<=5&&fix.acc<=20)?'good':(age<=15&&fix.acc<=50)?'fair':'poor';
+  const qCls={good:'bg-green-700',fair:'bg-amber-600',poor:'bg-red-700',none:'bg-slate-700'}[q];
+  const onTrack=fix&&fix.snap.d<=150;
+  const cs=!gpsOn&&centre?snapTrack(centre.x,centre.y,lineRef.current):null;
+  const show=mode==='map'&&!gpsOn?(cs&&cs.d<=400?{...cs,dir:null}:null):(fix&&{...fix.snap,dir:fix.dir});
+  const A=show&&aheadInfo(show.line,show.km,show.dir||'inc',signals,tsrs);
+  const over=fix&&A&&A.inT.find(t=>fix.speed!=null&&fix.speed>+t.speed+1);
+  const kmTxt=show?fmtKm(show.km):'—';const [kInt,kDec]=kmTxt.split('.');
+  const Big=({huge})=><div className={`text-center leading-none ${huge?'py-6':'py-4'}`} style={mirror&&huge?{transform:'scaleX(-1)'}:null}>
+    {show?<>
+      <div className={`${huge?'text-4xl':'text-xl'} text-slate-200 mb-2`}>{Math.round(show.d)} m {show.side} of</div>
+      <div className={`${huge?'text-[22vw]':'text-6xl sm:text-7xl'} font-bold text-white tracking-tight`}>{show.line}</div>
+      <div className={`${huge?'text-[24vw]':'text-7xl sm:text-8xl'} font-bold text-white mono mt-2`}>{kInt}<span className="text-sky-300">.{kDec}</span></div>
+      <div className={`${huge?'text-5xl':'text-3xl'} text-white mt-3`}>{show.dir==='inc'?'Inc.':show.dir==='dec'?'Dec.':'—'} <span className="text-slate-400 text-lg">{show.dir?dirHint(show.line,show.dir):''}</span></div>
+      {show.d>150&&<div className="mt-3 text-amber-300 text-lg">Off track — nearest line shown</div>}
+    </>:<div className="text-2xl text-slate-400 py-16">{running?'Waiting for GPS…':'Press Start'}</div>}
+  </div>;
+  return <main className="flex-1 flex flex-col bg-black">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] gap-2 p-2">
+      <button onClick={reset} className="min-h-[56px] px-5 rounded-lg bg-red-800 text-white text-xl font-semibold">Reset</button>
+      <div className="flex rounded-lg border border-slate-700 overflow-hidden">{[['big','RP'],['map','Map']].map(([k,t])=><button key={k} onClick={()=>setMode(k)} className={`flex-1 text-lg font-semibold ${mode===k?'bg-sky-600 text-white':'text-slate-300'}`}>{t}</button>)}</div>
+      <button onClick={running?stop:start} className={`min-h-[56px] px-6 rounded-lg text-xl font-semibold ${running?'bg-slate-700 text-white':'bg-green-700 text-white'}`}>{running?'Stop':'Start'}</button>
+    </div>
+    <div className="bg-blue-900 text-white px-4 py-2 flex justify-between items-center text-lg"><span>{show?LINE_NAMES[show.line]:'Auckland network'}</span><span className="text-sm">{simOn?'SIMULATION':''}</span></div>
+    <div className={`${qCls} text-white px-4 py-2 flex justify-between text-lg mono`}><span>GPS {fix?`${age}s ago`:'—'}</span><span>±{fix?Math.round(fix.acc):'—'}m</span><span>{fix&&fix.speed!=null?Math.round(fix.speed):'—'}kph</span></div>
+    {err&&<div className="bg-amber-500/15 text-amber-200 px-4 py-2 text-sm">{err}</div>}
+    {mode==='big'?<button onClick={()=>show&&setFull(true)} className="block w-full" aria-label="Full screen">{<Big/>}</button>:
+      <div className="relative h-[52vh] min-h-[340px]">
+        <GeoMap signals={signals} tsrs={tsrs} pin={null} setPin={()=>{}} focus={mapFocus} onStation={()=>{}}
+          gps={fix} onCentre={setCentre} onUserPan={()=>setGpsOn(false)} cross={!gpsOn}/>
+        <button onClick={()=>{setGpsOn(!gpsOn);if(!gpsOn&&fix)setFollow({x:fix.x,y:fix.y,n:Date.now()})}} className={`absolute top-3 left-3 px-4 min-h-[44px] rounded-md font-semibold ${gpsOn?'bg-green-700':'bg-purple-700'} text-white`}>{gpsOn?'GPS ON':'GPS OFF'}</button>
+        {show&&<div className="absolute bottom-8 left-1/2 -translate-x-1/2 bg-black/90 border border-slate-600 rounded-lg px-4 py-2 text-center"><div className="mono text-2xl font-bold">{show.line} {fmtKm(show.km)}</div><div className="text-xs text-slate-400">{Math.round(show.d)} m {show.side}{!gpsOn?' · map centre':''}</div></div>}
+      </div>}
+    {A&&<div className="grid gap-2 p-3">
+      {A.inT.map(t=><div key={t.id} className={`rounded-lg px-4 py-3 flex items-center gap-3 ${over&&over.id===t.id?'bg-red-700 text-white':'bg-orange-500/20 text-orange-100 border border-orange-500/60'}`}>
+        <span className="w-12 h-12 shrink-0 grid place-items-center rounded-full bg-white text-black text-lg font-bold ring-4 ring-red-600">{t.speed}</span>
+        <div><div className="font-semibold text-lg">{over&&over.id===t.id?'OVER SPEED — ':''}In restriction {t.speed} km/h</div><div className="text-sm opacity-90 mono">{fmtKm(t.from)}–{fmtKm(t.to)} · {fmtM((show.dir==='dec'?show.km-t.from:t.to-show.km)*1000)} to clear</div></div></div>)}
+      {A.nT&&<div className="rounded-lg px-4 py-3 bg-slate-900 border border-orange-500/40 flex items-center gap-3"><span className="w-10 h-10 shrink-0 grid place-items-center rounded-full bg-white text-black font-bold ring-2 ring-red-600">{A.nT.speed}</span><div className="text-slate-200">Speed restriction in <b className="mono">{fmtM(A.nTD)}</b>{A.nT.ref&&<span className="text-slate-400"> · {A.nT.ref}</span>}</div></div>}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-lg bg-slate-900 px-3 py-2"><div className="text-xs text-slate-400">Next station{show.dir?'':' (inc. km)'}</div><div className="font-semibold">{A.st?A.st.name:'—'}</div><div className="mono text-sm text-sky-300">{A.st?fmtM(A.stD):''}</div></div>
+        <div className="rounded-lg bg-slate-900 px-3 py-2"><div className="text-xs text-slate-400">Next signal</div><div className="font-semibold mono">{A.sg?A.sg.number:'—'}</div><div className="mono text-sm text-sky-300">{A.sg?fmtM(A.sgD):'none in register'}</div></div>
+      </div>
+      {show&&<button onClick={()=>{setPin({line:show.line,km:Math.round(show.km*1000)/1000});go('km')}} className={`${btn} bg-slate-800 text-slate-200`}><Icon n="pin"/>Pin this location on the Km map</button>}
+    </div>}
+    <details className="mx-3 mb-4 rounded-lg border border-slate-800 bg-slate-950">
+      <summary className="cursor-pointer px-4 min-h-[48px] flex items-center font-semibold">Simulate a run (for testing)</summary>
+      <div className="px-4 pb-4 grid gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <select className={inp} value={sim.line} onChange={e=>setSim({...sim,line:e.target.value})}>{LINES.map(l=><option key={l}>{l}</option>)}</select>
+          <input className={inp+' mono'} inputMode="decimal" placeholder="Start km" value={sim.km} onChange={e=>setSim({...sim,km:e.target.value})}/>
+          <input className={inp+' mono'} inputMode="numeric" placeholder="km/h" value={sim.speed} onChange={e=>setSim({...sim,speed:e.target.value})}/>
+          <select className={inp} value={sim.dir} onChange={e=>setSim({...sim,dir:e.target.value})}><option value="inc">Increasing km</option><option value="dec">Decreasing km</option></select>
+        </div>
+        <button onClick={simOn?stop:startSim} className={`${btn} ${simOn?'bg-slate-700':'bg-purple-600'} text-white`}>{simOn?'Stop simulation':'Start simulation'}</button>
+        <p className="text-xs text-slate-500">Feeds fake GPS fixes along the track once a second so you can check the display, speed restrictions and signals ahead.</p>
+      </div>
+    </details>
+    {full&&<div className="fixed inset-0 z-50 bg-black flex flex-col justify-center" onClick={()=>setFull(false)}>
+      <div className={`${qCls} absolute top-0 left-0 right-0 text-white px-4 py-2 flex justify-between text-lg mono`}><span>GPS {fix?`${age}s`:'—'}</span><span>±{fix?Math.round(fix.acc):'—'}m</span><span>{fix&&fix.speed!=null?Math.round(fix.speed):'—'}kph</span></div>
+      <Big huge/>
+      <button onClick={e=>{e.stopPropagation();setMirror(!mirror)}} className={`absolute bottom-6 right-6 w-16 h-16 rounded-full text-2xl font-bold ${mirror?'bg-sky-500 text-black':'bg-slate-800 text-white'}`} aria-label="Mirror for heads-up display">M</button>
+      <div className="absolute bottom-8 left-6 text-slate-500 text-sm">Tap to exit</div>
+    </div>}
+  </main>;
+}
+
+/* ---------- App ---------- */
+const TAB_IDS=['live','planner','km','swa','signal','manager'];
+function App(){
+  const [tab,setTab]=useState(()=>TAB_IDS.includes(location.hash.slice(1))?location.hash.slice(1):'live');
+  const [custom,setCustomRaw]=useState(()=>{const c=load(LS_NET,EMPTY);const o={};KEYS.forEach(k=>o[k]=Array.isArray(c[k])?c[k]:[]);return o});
+  const setCustom=c=>{setCustomRaw(c);save(LS_NET,c)};
+  const [plan,setPlanRaw]=useState(()=>({...PRESETS[1].plan,...load(LS_PLAN,{})}));
+  const setPlan=p=>{setPlanRaw(p);save(LS_PLAN,p)};
+  const [sel,setSel]=useState(null);const [checked,setChecked]=useState({});const [sigFocus,setSigFocus]=useState(null);
+  const [layers,setLayers]=useState({loops:true,sidings:true,restricted:true,underpasses:true,signals:true,labels:true});
+  const [open,setOpen]=useState({left:true,right:true});
+  const [signals,setSignals]=usePersist('aor-sigreg-v1',SEED_SIGS);const [tsrs,setTsrs]=usePersist('aor-tsr-v1',[]);
+  const [platforms,setPlatforms]=usePersist('aor-plat-v1',{});const [rules,setRules]=usePersist('aor-rules-v1',SEED_RULES);
+  const [log,setLog]=usePersist('aor-swalog-v1',[]);const [pos,setPos]=usePersist('aor-pos-v1',{line:'NAL',km:0.05,dir:'inc',sigId:'S1504'});
+  const [pin,setPin]=usePersist('aor-pin-v1',null);
+  const extra={signals,setSignals,tsrs,setTsrs,platforms,setPlatforms,rules,setRules};
+  const net=useMemo(()=>mergeNet(custom),[custom]);
+  const ev=useMemo(()=>evaluate(plan,net),[plan,net]);
+  const planKey=JSON.stringify(plan);useEffect(()=>setChecked({}),[planKey]);
+  useEffect(()=>{const h=()=>{const t=location.hash.slice(1);if(TAB_IDS.includes(t))setTab(t)};window.addEventListener('hashchange',h);return()=>window.removeEventListener('hashchange',h)},[]);
+  const go=t=>{setTab(t);try{history.replaceState(null,'','#'+t)}catch(e){}};
+  const TABS=[['live','Live km (GPS)','zap'],['planner','Network & Planner','train'],['km','Km Locator & TSRs','pin'],['swa','SWA1 & Block Section','shield'],['signal','Signal Checker','signal'],['manager','Rule & Asset Manager','layers']];
+  const st=STATUS[ev.status];
+  const Collapse=({k})=><button onClick={()=>setOpen({...open,[k]:!open[k]})} className="lg:hidden w-10 h-10 grid place-items-center text-slate-400" aria-label="Toggle panel"><Icon n="chev" className={open[k]?'rotate-180':''}/></button>;
+
+  return <div className="min-h-screen flex flex-col">
+    <header className="sticky top-0 z-20 bg-[#080b10]/95 backdrop-blur border-b border-slate-800">
+      <div className="flex items-center gap-3 px-4 h-14">
+        <div className="w-8 h-8 rounded-md bg-emerald-500/15 text-emerald-400 grid place-items-center shrink-0"><Icon n="train" size={18}/></div>
+        <div className="font-semibold leading-tight truncate">AOR Network Visualizer <span className="text-slate-400 font-normal hidden sm:inline">& Movement Planner</span></div>
+        <div className={`ml-auto rounded-md px-2.5 py-1 text-xs font-bold ${st.cls}`}>{ev.status}</div>
+      </div>
+      <nav className="flex gap-1 px-2 overflow-x-auto" aria-label="Sections">{TABS.map(([k,t,i])=><button key={k} onClick={()=>go(k)} aria-current={tab===k?'page':undefined}
+        className={`flex items-center gap-2 px-3 min-h-[44px] text-sm whitespace-nowrap border-b-2 ${tab===k?'border-sky-400 text-white':'border-transparent text-slate-400 hover:text-slate-200'}`}><Icon n={i}/>{t}</button>)}</nav>
+    </header>
+
+    {tab==='planner'&&<main className="flex-1 grid lg:grid-cols-[320px_minmax(0,1fr)_360px] lg:h-[calc(100vh-101px)]">
+      <aside className="lg:overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-800 bg-[#0a0e13]">
+        <div className="flex items-center justify-between px-4 pt-4"><h2 className="font-semibold flex items-center gap-2"><Icon n="pin" className="text-slate-400"/>Movement & action planner</h2><Collapse k="left"/></div>
+        <div className={open.left?'':'hidden lg:block'}>
+          <div className="p-4"><Planner net={net} plan={plan} setPlan={setPlan} ev={ev}/></div>
+          <Panel title="Test presets" icon="zap" className="border-t border-b-0">
+            <div className="grid gap-1.5">{PRESETS.map(p=><button key={p.name} onClick={()=>{setPlan({...p.plan});setSel(null)}} className={`${btn} justify-start text-left bg-slate-900 border border-slate-700 text-slate-300 hover:bg-slate-800 py-2`}>{p.name}</button>)}</div>
+          </Panel>
+        </div>
+      </aside>
+      <section className="relative h-[460px] sm:h-[540px] lg:h-auto border-b lg:border-b-0 border-slate-800">
+        <NetworkMap net={net} ev={ev} sel={sel} setSel={setSel} plan={plan} layers={layers} setLayers={setLayers}/>
+      </section>
+      <aside className="lg:overflow-y-auto lg:border-l border-slate-800 bg-[#0a0e13] pb-6">
+        <div className="flex items-center justify-between px-4 pt-4 lg:hidden"><h2 className="font-semibold">Validation & inspector</h2><Collapse k="right"/></div>
+        <div className={open.right?'':'hidden lg:block'}>
+          <Verdict ev={ev} checked={checked} setChecked={setChecked}/>
+          <Panel title="Node inspector" icon="info" className="border-b-0" right={sel&&<button onClick={()=>setSel(null)} className="text-xs text-slate-400 hover:text-slate-200 min-h-[32px] px-2">Clear</button>}>
+            <Inspector net={net} sel={sel} setSel={setSel} plan={plan} setPlan={setPlan} goSignal={id=>{setSigFocus(id);go('signal')}}/>
+          </Panel>
+          <p className="px-4 text-xs text-slate-500">Planning aid only, built from the rules you entered. The rule book, local instructions and Train Control always take precedence.</p>
+        </div>
+      </aside>
+    </main>}
+    {tab==='live'&&<LiveTab signals={signals} tsrs={tsrs} setPin={setPin} go={go}/>}
+    {tab==='km'&&<KmTab net={net} signals={signals} tsrs={tsrs} setTsrs={setTsrs} pin={pin} setPin={setPin} platforms={platforms} setPlatforms={setPlatforms}/>}
+    {tab==='swa'&&<SwaTab net={net} signals={signals} setSignals={setSignals} tsrs={tsrs} pin={pin} rules={rules} setRules={setRules} log={log} setLog={setLog} pos={pos} setPos={setPos}/>}
+    {tab==='signal'&&<main className="flex-1"><SignalChecker net={net} plan={plan} setPlan={setPlan} focus={sigFocus}/></main>}
+    {tab==='manager'&&<main className="flex-1"><Manager net={net} custom={custom} setCustom={setCustom} extra={extra}/></main>}
+  </div>;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+}
+</script>
+</body>
+</html>
